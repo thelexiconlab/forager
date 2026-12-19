@@ -94,6 +94,8 @@ def prepareData(path, domain, time_type='cumulative', time_units='s'):
     
     # loop through values to find which ones are not in file
     oov = [w for w in values if w not in labels['word'].values]
+    # remove nan from oov
+    oov = [w for w in oov if pd.notnull(w)]
     if len(oov) > 0:
         print("We did not find exact matches for " + str(len(oov)) + " items in our vocabulary. Any items for which we find a reasonable match will be automatically replaced. For all other OOV items, you may:")
         while True:
@@ -103,7 +105,7 @@ def prepareData(path, domain, time_type='cumulative', time_units='s'):
                 print("Entry invalid. Try again.") 
                 continue
 
-            for word in set(oov):
+            for word in set(oov):                
                 # get closest match in vocab and check edit distance
                 closest_word = difflib.get_close_matches(word, labels['word'].values,1)
 
@@ -193,7 +195,7 @@ def prepareData_colab(path, time_type='cumulative', time_units='s'):
         print(f"  -> Timing data detected (time_type='{time_type}', time_units='{time_units}').")
 
     # load labels
-    labels = pd.read_csv("data/lexical_data/USE_frequencies.csv", names=['word', 'logct', 'ct']) 
+    labels = pd.read_csv("data/lexical_data/animals/USE_frequencies.csv", names=['word', 'logct']) 
 
     # set all replacements to actual word for all words in labels as the default
     replacements = {word: word for word in labels['word'].values}
