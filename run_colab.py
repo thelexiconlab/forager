@@ -205,7 +205,7 @@ def calculate_switch(switch, fluency_list, semantic_similarity, phon_similarity,
     # Precompute slope differences once (used by slope_difference, PEI, and lexical output)
     precomputed_slope_diffs = None
     if times is not None:
-        _, precomputed_slope_diffs = switch_slope_difference(fluency_list, times)
+        slope_decisions, precomputed_slope_diffs = switch_slope_difference(fluency_list, times)
 
     if switch == switch_methods[5] or switch == switch_methods[7]:
         if times is None:
@@ -214,10 +214,8 @@ def calculate_switch(switch, fluency_list, semantic_similarity, phon_similarity,
             # skip when running 'all' without timing data
         else:
             switch_names.append("slope_difference")
-            decisions = [2]
-            for i in range(len(precomputed_slope_diffs)):
-                decisions.append(1 if precomputed_slope_diffs[i] < 0 else 0)
-            switch_vecs.append(decisions)
+            # one decision per item; all 2 (undefined) when the times cannot be used
+            switch_vecs.append(slope_decisions)
 
     if switch == switch_methods[6] or switch == switch_methods[7]:
         if times is None:

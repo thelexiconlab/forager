@@ -280,6 +280,56 @@ def test_prepareData_colab_uses_the_same_cleaning(domain_dir, monkeypatch):
     assert data == [(1, ['cat', 'polar bear'])]
 
 
+# ---------------------------------------------------------------- response times
+
+def test_cumulative_times_per_list_in_seconds():
+    df = pd.DataFrame({'SID': [1, 1, 1, 2, 2], 'entry': ['a', 'b', 'c', 'd', 'e'],
+                       'time': [1000, 2000, 500, 300, 'n/a']})
+    assert cumulative_times(df, 'cumulative', 'ms').tolist()[:4] == [1.0, 2.0, 0.5, 0.3]
+    assert np.isnan(cumulative_times(df, 'cumulative', 'ms').iloc[4])   # not a number
+    irt = cumulative_times(df, 'irt', 's')
+    assert irt.tolist()[:4] == [1000, 3000, 3500, 300]   # restarts for each list
+    assert np.isnan(irt.iloc[4])
+    with pytest.raises(ValueError):
+        cumulative_times(df, 'total', 's')
+
+
+def test_cumulative_irt_times_are_computed_per_timepoint_and_keep_the_index():
+    df = pd.DataFrame({'SID': [1, 1, 1, 1], 'timepoint': [1, 1, 2, 2], 'entry': ['a', 'b', 'c', 'd'],
+                       'time': [1.0, 2.0, 3.0, 4.0]}, index=[10, 11, 12, 13])
+    times = cumulative_times(df, 'irt', 's')
+    assert times.index.tolist() == [10, 11, 12, 13]
+    assert times.tolist() == [1.0, 3.0, 3.0, 7.0]
+
+
+def test_check_times():
+    assert check_times([1.0, 2.5, 4.0]) is None
+    assert check_times([1.0, np.nan, 4.0]) == 'missing'
+    assert check_times([1.0, 3.0, 2.0]) == 'decreasing'
+    assert check_times([1.0, 1.0, 2.0]) == 'tied'
+
+
+def test_timing_summary_names_the_lists_with_unusable_times():
+    data = [(1, ['cat', 'dog'], [1.0, 2.0]), (2, ['cat', 'dog'], [1.0, np.nan]),
+            ((3, 1), ['cat', 'dog'], [2.0, 2.0]), ((3, 2), ['cat', 'dog'], [2.0, 1.0]), (4, ['cat'])]
+    lines = timing_summary(data)
+    assert len(lines) == 3
+    assert lines[0].startswith("1 list(s) have missing or non-numeric times: 2.")
+    assert lines[1].startswith("1 list(s) have a time earlier than the one before it: 3 (timepoint 2).")
+    assert lines[2].startswith("1 list(s) have two or more items with the same time: 3 (timepoint 1).")
+    assert timing_summary(data[:1]) == []
+
+
+def test_prepareData_irt_times_of_removed_rows_still_count(domain_dir, monkeypatch, capsys):
+    mock_input(monkeypatch, [])
+    path = write(domain_dir / 't.txt', "SID,entry,time\n1,cat,1\n1,qwxzy,2\n1,dog,3\n2,cat,1\n2,dog,\n")
+    data, report, clean_df = prepareData(path, 'test', time_type='irt', oov_choice='e')
+    assert data[0] == (1, ['cat', 'dog'], [1.0, 6.0])   # the removed item's 2 s still count
+    assert data[1][2][0] == 1.0 and np.isnan(data[1][2][1])
+    assert clean_df['time'].tolist()[:2] == [1, 3]   # the processed data keeps the times as given
+    assert "1 list(s) have missing or non-numeric times: 2." in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------- UNK
 
 def test_add_unk_builds_mean_entries_and_works_with_history_variables():

@@ -392,14 +392,17 @@ def switch_slope_difference(fluency_list, times):
 
         Returns:
             tuple: (decisions, slope_diffs) where:
-                - decisions: list, size L, of switches (0 = no switch, 1 = switch, 2 = boundary case)
+                - decisions: list, size L, of switches (0 = no switch, 1 = switch, 2 = boundary case).
+                  Every item is 2 (undefined) if the list is too short, if a time is missing, if the
+                  times are not strictly increasing, or if the model cannot be fitted.
                 - slope_diffs: np.ndarray of slope differences between actual and predicted
-                  retrieval rates (empty array on failure or if list is too short)
+                  retrieval rates (empty array in the cases above)
     '''
     warnings.filterwarnings('ignore', 'overflow')
     times = np.array(times, dtype=float)
 
-    if len(fluency_list) < 3:
+    # the retrieval rate needs a positive time between consecutive items
+    if len(fluency_list) < 3 or not np.all(np.isfinite(times)) or np.any(np.diff(times) <= 0):
         return [2] * len(fluency_list), np.array([])
 
     data = pd.DataFrame({
@@ -438,7 +441,7 @@ def switch_slope_difference(fluency_list, times):
         return decisions, slope_diffs
 
     except Exception:
-        return [2] + [0] * (len(fluency_list) - 1), np.array([])
+        return [2] * len(fluency_list), np.array([])
 
 
 def switch_pei(fluency_list, times, semantic_similarity=None, phonological_similarity=None,

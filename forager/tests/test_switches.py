@@ -192,3 +192,15 @@ def test_cluster_lengths():
     assert cluster_lengths([2, 0, 1, 0, 1, 2]) == [2, 2, 2]
     assert cluster_lengths([2, 0, 0, 0]) == [4]
     assert cluster_lengths([2]) == [1]
+
+
+def test_slope_difference_with_unusable_times():
+    '''
+    Missing times, times that go down and tied times (0 s between two items) give every item 2
+    (undefined) and no slope differences, so the decisions always have one value per item.
+    '''
+    for times in ([2.0, 4.5, np.nan, 11.0, 18.0, 25.0], [np.nan] * 6,
+                  [2.0, 4.5, 3.0, 11.0, 18.0, 25.0], [2.0, 4.5, 4.5, 11.0, 18.0, 25.0]):
+        decisions, slope_diffs = switch_slope_difference(ex_list_1, times)
+        assert decisions == [2] * len(ex_list_1)
+        assert len(slope_diffs) == 0

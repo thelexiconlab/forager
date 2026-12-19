@@ -445,6 +445,9 @@ def _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeat
     if 'time' in col_map:
         print(f"  -> Timing data detected (time_type='{time_type}', time_units='{time_units}').")
 
+    # cumulative times are computed before cleaning, so the times of removed rows still count
+    times = cumulative_times(df, time_type, time_units) if 'time' in col_map else None
+
     # load labels
     labels = pd.read_csv(labels_path, names=['word', 'logct'], header=None)
     matcher = VocabMatcher(labels['word'].values, labels['logct'].values)
@@ -468,7 +471,9 @@ def _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeat
         print("No items are left in your data after cleaning.\n")
 
     # Stratify data into fluency lists
-    data = _build_data_list(clean_df, col_map, time_type, time_units)
+    data = _build_data_list(clean_df, col_map, None if times is None else _kept_times(report, times))
+    for line in timing_summary(data):
+        print(line + "\n")
     return data, report, clean_df
 
 
@@ -482,7 +487,7 @@ def prepareData(path, domain, time_type='cumulative', time_units='s', oov_choice
         Args:
             path (str): path to the data file.
             domain (str): lexical domain ('animals', 'foods', 'occupations').
-            time_type, time_units (str): passed to prepare_times when a 'time' column is present.
+            time_type, time_units (str): passed to cumulative_times when a 'time' column is present.
             oov_choice (str): 'e', 't' or 'r'. If None, the user is asked when there are OOV items.
             remove_repeats (bool): drop consecutive repeats within lists. Default: False.
             corrections (str or dict): path to a corrections file (see load_corrections) or a dict.
@@ -539,21 +544,23 @@ def _detect_columns(df):
     return found
 
 
-def _build_data_list(df, col_map, time_type='cumulative', time_units='s'):
+def _build_data_list(df, col_map, times=None):
     '''
         Build the data list from a processed DataFrame.
 
         Args:
             df (DataFrame): Processed DataFrame with canonical column names.
             col_map (dict): Mapping from canonical names to column names in df.
-            time_type (str): Passed to prepare_times if 'time' column is present.
-            time_units (str): Passed to prepare_times if 'time' column is present.
+            times (array, optional): cumulative times in seconds, one per row of df
+                (see cumulative_times and _kept_times). Used if a 'time' column is present.
 
         Returns:
             list: Tuples of (subj, word_list) or (subj, word_list, time_list).
     '''
     has_timepoint = 'timepoint' in col_map
-    has_time = 'time' in col_map
+    has_time = 'time' in col_map and times is not None
+    if has_time:
+        df = df.assign(_seconds=np.asarray(times, dtype=float))
 
     if has_timepoint:
         groups = df.groupby([col_map['SID'], col_map['timepoint']])
@@ -564,12 +571,78 @@ def _build_data_list(df, col_map, time_type='cumulative', time_units='s'):
     for sub, frame in groups:
         word_list = frame[col_map['entry']].values.tolist()
         if has_time:
-            raw_times = frame[col_map['time']].values.tolist()
-            time_list = prepare_times(raw_times, time_type, time_units).tolist()
-            data.append((sub, word_list, time_list))
+            data.append((sub, word_list, frame['_seconds'].tolist()))
         else:
             data.append((sub, word_list))
     return data
+
+
+def cumulative_times(df, time_type='cumulative', time_units='s'):
+    '''
+        Cumulative times in seconds for every row of df, computed per list (SID, and timepoint if
+        present) over all rows of the file, before cleaning removes any. Inter-response times of
+        removed rows therefore still count towards the times of later items. Times that are not
+        numbers become NaN, and with time_type 'irt' so do the later times of their list.
+
+        Args:
+            df (DataFrame): fluency data with canonical columns 'SID', 'time' and optionally 'timepoint'.
+            time_type, time_units (str): see prepare_times.
+
+        Returns:
+            Series: cumulative times in seconds, with df's index.
+    '''
+    prepare_times([], time_type, time_units)   # checks time_type and time_units
+    times = pd.to_numeric(df['time'], errors='coerce').astype(float)
+    keys = [df[c] for c in (['SID', 'timepoint'] if 'timepoint' in df.columns else ['SID'])]
+    return times.groupby(keys, sort=False, dropna=False).transform(
+        lambda t: prepare_times(t.values, time_type, time_units))
+
+
+def _kept_times(report, times):
+    '''The values of times (see cumulative_times) for the rows clean_fluency_data kept, in their order.'''
+    kept = report['evaluation'].isin(['FOUND', 'REPLACE', 'UNK']).to_numpy()
+    return times.to_numpy()[kept]
+
+
+def check_times(times):
+    '''
+        Returns why the timing methods (slope difference and PEI) cannot use a list's cumulative
+        times: 'missing' (a time is missing or not a number), 'decreasing' (a time is earlier than
+        the one before it) or 'tied' (two items have the same time, so the time between them is
+        0), or None if the times can be used.
+    '''
+    times = np.asarray(times, dtype=float)
+    if not np.all(np.isfinite(times)):
+        return 'missing'
+    gaps = np.diff(times)
+    if np.any(gaps < 0):
+        return 'decreasing'
+    if np.any(gaps == 0):
+        return 'tied'
+    return None
+
+
+def timing_summary(data):
+    '''Sentences naming the lists whose times the timing methods cannot use (see check_times).'''
+    problems = defaultdict(list)
+    for entry in data:
+        if len(entry) == 3:
+            reason = check_times(entry[2])
+            if reason is not None:
+                sub = entry[0]
+                name = "{} (timepoint {})".format(*sub) if isinstance(sub, tuple) else str(sub)
+                problems[reason].append(name)
+    descriptions = {'missing': "missing or non-numeric times",
+                    'decreasing': "a time earlier than the one before it",
+                    'tied': "two or more items with the same time"}
+    lines = []
+    for reason in ('missing', 'decreasing', 'tied'):
+        names = problems[reason]
+        if names:
+            shown = ", ".join(names[:10]) + (" and {} more".format(len(names) - 10) if len(names) > 10 else "")
+            lines.append("{} list(s) have {}: {}. The slope difference and PEI methods mark every item of these lists as 2 (undefined); the other methods are not affected.".format(
+                len(names), descriptions[reason], shown))
+    return lines
 
 
 def prepare_times(times, time_type="cumulative", time_units="s"):
