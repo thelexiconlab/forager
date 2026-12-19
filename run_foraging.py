@@ -1,13 +1,16 @@
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from scipy.optimize import minimize
-from forager.foraging import forage
+from forager.foraging import forage, start_rng, DEFAULT_SEED
 from forager.switch import *
 from forager.cues import create_history_variables
 from forager.utils import prepareData, add_unk
+from forager.lexicon import load_lexicon, describe_lexicon, data_path
+from forager._version import __version__
 import pandas as pd
 import numpy as np
 import os, sys
+import json
 from tqdm import tqdm
 import warnings
 import zipfile
@@ -30,18 +33,6 @@ fp = "/".join(sys.argv[0].split('/')[:-1])
 
 
 
-# if sys.argv[0] != 'run_foraging.py': # check the reference path
-#     normspath = os.path.join(fp,'data/norms/animals_snafu_scheme_vocab.csv')
-#     similaritypath =  os.path.join(fp,'data/lexical_data/USE_semantic_matrix.csv')
-#     frequencypath =  os.path.join(fp,'data/lexical_data/USE_frequencies.csv')
-#     phonpath = os.path.join(fp,'data/lexical_data/USE_phonological_matrix.csv')
-#     vocabpath = os.path.join(fp,'data/lexical_data/vocab.csv')
-# else:
-#     normspath = 'data/norms/animals_snafu_scheme_vocab.csv'
-#     similaritypath =  'data/lexical_data/USE_semantic_matrix.csv'
-#     frequencypath =  'data/lexical_data/USE_frequencies.csv'
-#     phonpath = 'data/lexical_data/USE_phonological_matrix.csv'
-#     vocabpath = 'data/lexical_data/vocab.csv'
 
 # Global Variables
 models = ['static','dynamic','pstatic','pdynamic','all']
@@ -69,33 +60,34 @@ def retrieve_data(path, domain, time_type='cumulative', time_units='s', remove_r
                        remove_repeats=remove_repeats, corrections=corrections)
     return data
 
-def get_lexical_data(domain):
-
+def get_lexical_data(domain, embeddings='use'):
+    '''
+    Norms, semantic and phonological similarity matrices, frequencies and labels of a domain.
+    The semantic matrix is the cosine of the named embeddings (see forager.lexicon).
+    '''
     animalnormspath =  'data/norms/animals_snafu_scheme_vocab.csv'
     foodnormspath =  'data/norms/foods_snafu_scheme_vocab.csv'
-    similaritypath =  'data/lexical_data/' + domain + '/USE_semantic_matrix.csv'
-    frequencypath =  'data/lexical_data/' + domain + '/USE_frequencies.csv'
-    phonpath = 'data/lexical_data/' + domain + '/USE_phonological_matrix.csv'
 
     animalnorms = pd.read_csv(animalnormspath, encoding="unicode-escape")
     foodnorms = pd.read_csv(foodnormspath, encoding="unicode-escape")
     norms = [animalnorms, foodnorms]
-    similarity_matrix = np.loadtxt(similaritypath,delimiter=',')
-    frequency_list = np.array(pd.read_csv(frequencypath,header=None,encoding="unicode-escape")[1])
-    phon_matrix = np.loadtxt(phonpath,delimiter=',')
-    labels = pd.read_csv(frequencypath,header=None)[0].values.tolist()
-    
-    
-    return norms, similarity_matrix, phon_matrix, frequency_list,labels
+    lexicon = load_lexicon(domain, embeddings)
 
-def calculate_model(model, history_vars, switch_names, switch_vecs):
+    return norms, lexicon.semantic_matrix, lexicon.phonological_matrix, lexicon.frequencies, lexicon.labels
+
+def calculate_model(model, history_vars, switch_names, switch_vecs, rng=None):
     """
     1. Check if specified model is valid
     2. Return a set of model functions to pass
 
     Deduplicates identical switch vectors across all methods/parameters so that
     minimize() is only called once per unique binary sequence.
+
+    rng: numpy Generator for the start values of minimize(); see forager.foraging.start_rng.
+        None uses a generator seeded with DEFAULT_SEED, so results are reproducible.
     """
+    if rng is None:
+        rng = np.random.default_rng(DEFAULT_SEED)
     model_name = []
     model_results = []
     if model not in models:
@@ -107,8 +99,8 @@ def calculate_model(model, history_vars, switch_names, switch_vecs):
     _switch_cache = {}
 
     if model == models[0] or model == models[4]:
-        r1 = np.random.rand()
-        r2 = np.random.rand()
+        r1 = rng.random()
+        r2 = rng.random()
 
         result = minimize(forage.model_static, [r1,r2], args=(history_vars[2], history_vars[3], history_vars[0], history_vars[1]))
         beta_df = float(result.x[0]) # Optimized weight for frequency cue
@@ -121,8 +113,8 @@ def calculate_model(model, history_vars, switch_names, switch_vecs):
             if key not in _switch_cache:
                 _switch_cache[key] = {}
             if 'dynamic' not in _switch_cache[key]:
-                r1 = np.random.rand()
-                r2 = np.random.rand()
+                r1 = rng.random()
+                r2 = rng.random()
                 result = minimize(forage.model_dynamic, [r1,r2], args=(history_vars[2], history_vars[3], history_vars[0], history_vars[1], switch_vec))
                 beta_df = float(result.x[0])
                 beta_ds = float(result.x[1])
@@ -130,9 +122,9 @@ def calculate_model(model, history_vars, switch_names, switch_vecs):
             model_name.append('forage_dynamic_' + switch_names[i])
             model_results.append(_switch_cache[key]['dynamic'])
     if model == models[2] or model == models[4]:
-        r1 = np.random.rand()
-        r2 = np.random.rand()
-        r3 = np.random.rand()
+        r1 = rng.random()
+        r2 = rng.random()
+        r3 = rng.random()
         result = minimize(forage.model_static_phon, [r1,r2,r3], args=(history_vars[2], history_vars[3], history_vars[0], history_vars[1], history_vars[4],history_vars[5]))
         beta_df = float(result.x[0]) # Optimized weight for frequency cue
         beta_ds = float(result.x[1]) # Optimized weight for similarity cue
@@ -147,9 +139,9 @@ def calculate_model(model, history_vars, switch_names, switch_vecs):
 
             # Global Dynamic Phonological Model
             if 'pdynamic_global' not in _switch_cache[key]:
-                r1 = np.random.rand()
-                r2 = np.random.rand()
-                r3 = np.random.rand()
+                r1 = rng.random()
+                r2 = rng.random()
+                r3 = rng.random()
                 result = minimize(forage.model_dynamic_phon, [r1,r2,r3], args=(history_vars[2], history_vars[3], history_vars[0], history_vars[1],history_vars[4],history_vars[5], switch_vec,'global'))
                 beta_df = float(result.x[0])
                 beta_ds = float(result.x[1])
@@ -160,9 +152,9 @@ def calculate_model(model, history_vars, switch_names, switch_vecs):
 
             # Local Dynamic Phonological Model
             if 'pdynamic_local' not in _switch_cache[key]:
-                r1 = np.random.rand()
-                r2 = np.random.rand()
-                r3 = np.random.rand()
+                r1 = rng.random()
+                r2 = rng.random()
+                r3 = rng.random()
                 result = minimize(forage.model_dynamic_phon, [r1,r2,r3], args=(history_vars[2], history_vars[3], history_vars[0], history_vars[1],history_vars[4],history_vars[5], switch_vec,'local'))
                 beta_df = float(result.x[0])
                 beta_ds = float(result.x[1])
@@ -173,9 +165,9 @@ def calculate_model(model, history_vars, switch_names, switch_vecs):
 
             # Switch Dynamic Phonological Model
             if 'pdynamic_switch' not in _switch_cache[key]:
-                r1 = np.random.rand()
-                r2 = np.random.rand()
-                r3 = np.random.rand()
+                r1 = rng.random()
+                r2 = rng.random()
+                r3 = rng.random()
                 result = minimize(forage.model_dynamic_phon, [r1,r2,r3], args=(history_vars[2], history_vars[3], history_vars[0], history_vars[1],history_vars[4],history_vars[5], switch_vec,'switch'))
                 beta_df = float(result.x[0])
                 beta_ds = float(result.x[1])
@@ -329,12 +321,13 @@ def _physical_cpu_count():
 
 
 def _process_subject(item, labels, similarity_matrix, frequency_list, phon_matrix,
-                     norms, domain, switch_type, model_type, switch_params=None):
+                     norms, domain, switch_type, model_type, switch_params=None, seed=DEFAULT_SEED):
     """Process a single subject: compute lexical, switch, and model results.
 
     This is a top-level function so it can be pickled for multiprocessing.
     switch_params: optional dict of parameter values passed to calculate_switch
     (alpha, rise, fall, pei_alpha, pei_beta, pei_prior).
+    seed: base seed for the start values of the model fits (see forager.foraging.start_rng).
     """
     subj, fl_list = item[0], item[1]
     fl_times = item[2] if len(item) == 3 else None
@@ -392,7 +385,7 @@ def _process_subject(item, labels, similarity_matrix, frequency_list, phon_matri
         # Model results (reuse switch_names/switch_vecs from above)
         if model_type is not None:
             model_names, model_results = calculate_model(
-                model_type, history_vars, switch_names, switch_vecs)
+                model_type, history_vars, switch_names, switch_vecs, rng=start_rng(subj, seed))
 
             for k, model in enumerate(model_names):
                 model_dict = dict()
@@ -411,7 +404,8 @@ def _process_subject(item, labels, similarity_matrix, frequency_list, phon_matri
     return lexical_df, switch_dfs, model_dicts
 
 
-def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False, n_workers=None, switch_params=None):
+def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False, n_workers=None, switch_params=None,
+                 seed=DEFAULT_SEED, embeddings='use'):
     """Single-pass pipeline that computes lexical, switch, and model results.
 
     Loads lexical data once and processes subjects in parallel using
@@ -426,16 +420,19 @@ def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False
         n_workers: number of parallel workers. None = number of physical CPUs.
         switch_params: optional dict of parameter values for parametric switch methods
             (alpha, rise, fall, pei_alpha, pei_beta, pei_prior). Omitted keys use the default grids.
+        seed: base seed for the start values of the model fits. Each subject's generator is
+            seeded from it and the subject ID, so results don't depend on --parallel.
+        embeddings: name of the embeddings for the semantic similarities ('use' or 'gte').
 
     Returns:
         tuple: (lexical_results, switch_results, model_results) as DataFrames.
             switch_results and model_results are None when their corresponding
             type argument is None.
     """
-    norms, similarity_matrix, phon_matrix, frequency_list, labels = get_lexical_data(domain)
+    norms, similarity_matrix, phon_matrix, frequency_list, labels = get_lexical_data(domain, embeddings)
     # items without a vocabulary match become 'UNK' with the 'r' choice; add UNK only when it is used,
     # so the models' vocabulary is unchanged for data without it
-    if any('UNK' in item[1] for item in data):
+    if uses_unk(data):
         labels, similarity_matrix, phon_matrix, frequency_list = add_unk(labels, similarity_matrix, phon_matrix, frequency_list)
 
     lexical_list = []
@@ -456,7 +453,7 @@ def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False
                             frequency_list=frequency_list, phon_matrix=phon_matrix,
                             norms=norms, domain=domain,
                             switch_type=switch_type, model_type=model_type,
-                            switch_params=switch_params)
+                            switch_params=switch_params, seed=seed)
 
         with ProcessPoolExecutor(max_workers=n_workers) as executor:
             future_to_idx = {executor.submit(worker_fn, item): idx
@@ -474,7 +471,7 @@ def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False
         for i, item in enumerate(tqdm(data)):
             lexical_df, switch_dfs, model_dicts = _process_subject(
                 item, labels, similarity_matrix, frequency_list, phon_matrix,
-                norms, domain, switch_type, model_type, switch_params)
+                norms, domain, switch_type, model_type, switch_params, seed)
             lexical_list.append(lexical_df)
             switch_list.extend(switch_dfs)
             model_list.extend(model_dicts)
@@ -484,6 +481,26 @@ def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False
     forager_results = pd.DataFrame(model_list) if model_list else None
 
     return lexical_results, switch_results, forager_results
+
+
+def uses_unk(data):
+    return any('UNK' in item[1] for item in data)
+
+
+def write_run_info(zipf, args, lexicon_info, data):
+    '''Write run_info.json: the forager version, the run's options and the lexical data used.'''
+    info = {'forager_version': __version__,
+            'pipeline': args.pipeline,
+            'data_file': os.path.basename(args.data),
+            'switch': args.switch,
+            'model': args.model,
+            'seed': args.seed if args.pipeline == 'models' else None,
+            'remove_repeats': args.remove_repeats,
+            'corrections': os.path.basename(args.corrections) if args.corrections else None}
+    info.update(lexicon_info)
+    info['unk_added'] = uses_unk(data) and args.pipeline != 'evaluate_data'
+    with zipf.open('run_info.json', 'w') as f:
+        f.write((json.dumps(info, indent=2) + '\n').encode('utf-8'))
 
 
 def indiv_desc_stats(lexical_results, switch_results = None):
@@ -592,6 +609,8 @@ parser.add_argument('--pei_beta', type=float, default=None, help='fix PEI beta (
 parser.add_argument('--pei_prior', type=float, default=None, help='fix PEI prior probability of clustering, in (0, 1) (default: grid 0.1-0.9)')
 parser.add_argument('--remove_repeats', action='store_true', help='remove consecutive repeats of an item within a list (e.g. "cat, cat"); they are reported either way')
 parser.add_argument('--corrections', type=str, default=None, help='path to a file with two columns, entry and replacement, applied before matching items to the vocabulary')
+parser.add_argument('--embeddings', type=str, default='use', choices=['use', 'gte'], help="embeddings for the semantic similarities: 'use' (Universal Sentence Encoder, default) or 'gte' (thenlper/gte-large)")
+parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help=f'seed for the start values of the model fits (default: {DEFAULT_SEED}); the same file and seed give the same betas')
 
 args = parser.parse_args()
 
@@ -609,6 +628,9 @@ for name in switch_params:
         parser.error(f"--{name} must be in [0, 1], got {value}")
     switch_params[name] = [value]
 
+if args.seed < 0:
+    parser.error(f"--seed must be a non-negative integer, got {args.seed}")
+
 if os.path.exists('output') == False:
     os.mkdir('output')
 
@@ -621,9 +643,19 @@ if args.pipeline == None:
 args.data = os.path.join(os.getcwd(),args.data)
 #oname = 'output/' + args.data.split('/')[-1].split('.')[0] + '_forager_results.zip'
 
+if args.domain is None:
+    parser.error("Please specify a domain (e.g. 'animals', 'foods', 'occupations')")
+
 output_dir = 'output'
 file_name = args.domain + '_forager_results.zip'
 oname = os.path.join(output_dir, file_name)
+
+# check the lexical data before cleaning the file; also describes them in run_info.json
+try:
+    lexicon_info = describe_lexicon(args.domain, args.embeddings)
+except (FileNotFoundError, ValueError) as e:
+    parser.error(str(e))
+vocabpath = data_path(args.domain, 'vocab')
 
 
 if args.pipeline == 'evaluate_data':
@@ -640,9 +672,9 @@ if args.pipeline == 'evaluate_data':
         
         # Save vocab as a CSV file inside the zip
         with zipf.open('forager_vocab.csv', 'w') as csvf:
-            vocabpath = 'data/lexical_data/' + args.domain + '/vocab.csv'
             vocab = pd.read_csv(vocabpath, encoding="unicode-escape")
             vocab.to_csv(csvf, index=False)
+        write_run_info(zipf, args, lexicon_info, data)
 
         print(f"File 'evaluation_results.csv' detailing the changes made to the dataset has been saved in '{oname}'")
         print(f"File 'processed_data.csv' containing the processed dataset used in the forager pipeline saved in '{oname}'")
@@ -653,7 +685,7 @@ elif args.pipeline == 'lexical':
     data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
         remove_repeats=args.remove_repeats, corrections=args.corrections)
     # Run subroutine for getting strictly the similarity & frequency values
-    lexical_results, _, _ = run_pipeline(data, args.domain)
+    lexical_results, _, _ = run_pipeline(data, args.domain, embeddings=args.embeddings)
     ind_stats = indiv_desc_stats(lexical_results)
     with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
         # Save the first DataFrame as a CSV file inside the zip
@@ -665,9 +697,9 @@ elif args.pipeline == 'lexical':
             processed_df.to_csv(csvf, index=False)
         # Save vocab as a CSV file inside the zip
         with zipf.open('forager_vocab.csv', 'w') as csvf:
-            vocabpath = 'data/lexical_data/' + args.domain + '/vocab.csv'
             vocab = pd.read_csv(vocabpath, encoding="unicode-escape")
             vocab.to_csv(csvf, index=False)
+        write_run_info(zipf, args, lexicon_info, data)
         # save lexical results
         with zipf.open('lexical_results.csv','w') as csvf:
             lexical_results.to_csv(csvf, index=False) 
@@ -695,7 +727,7 @@ elif args.pipeline == 'switches':
         remove_repeats=args.remove_repeats, corrections=args.corrections)
     print("Running Pipeline ...")
     lexical_results, switch_results, _ = run_pipeline(data, args.domain, switch_type=args.switch,
-        parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params)
+        parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params, embeddings=args.embeddings)
     ind_stats = indiv_desc_stats(lexical_results, switch_results)
     agg_stats = agg_desc_stats(switch_results)
     with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
@@ -709,9 +741,9 @@ elif args.pipeline == 'switches':
 
         # Save vocab as a CSV file inside the zip
         with zipf.open('forager_vocab.csv', 'w') as csvf:
-            vocabpath = 'data/lexical_data/' + args.domain + '/vocab.csv'
             vocab = pd.read_csv(vocabpath, encoding="unicode-escape")
             vocab.to_csv(csvf, index=False)
+        write_run_info(zipf, args, lexicon_info, data)
 
         # save lexical results
 
@@ -755,7 +787,8 @@ elif args.pipeline == 'models':
     print("Running Pipeline ...")
     lexical_results, switch_results, forager_results = run_pipeline(
         data, args.domain, switch_type=args.switch, model_type=args.model,
-        parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params)
+        parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params, seed=args.seed,
+        embeddings=args.embeddings)
 
     ind_stats = indiv_desc_stats(lexical_results, switch_results)
     agg_stats = agg_desc_stats(switch_results, forager_results)
@@ -770,9 +803,9 @@ elif args.pipeline == 'models':
         
         # Save vocab as a CSV file inside the zip
         with zipf.open('forager_vocab.csv', 'w') as csvf:
-            vocabpath = 'data/lexical_data/' + args.domain + '/vocab.csv'
             vocab = pd.read_csv(vocabpath, encoding="unicode-escape")
             vocab.to_csv(csvf, index=False)
+        write_run_info(zipf, args, lexicon_info, data)
         # save lexical results
         with zipf.open('lexical_results.csv','w') as csvf:
             lexical_results.to_csv(csvf, index=False) 

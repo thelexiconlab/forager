@@ -22,10 +22,16 @@ setup(name='forager',
       keywords=['fluency', 'foraging','psychology','memory','cognitive modeling'],
       packages=['forager'],
       include_package_data=True,
-      install_requires=['numpy','scipy','more_itertools','pandas','tqdm','nltk','requests','wordfreq'],
-      python_requires='>=3.8',
+      install_requires=['numpy>=1.23.2','scipy>=1.9.2','pandas>=1.5','tqdm>=4.64','nltk>=3.8','wordfreq>=3.1'],
+      # only needed to embed new words (create_lexical_data.py); runs on shipped data need neither
+      extras_require={
+            'gte': ['sentence-transformers>=3.0', 'torch'],
+            'use': ['tensorflow', 'tensorflow-hub'],
+      },
+      python_requires='>=3.11',
       zip_safe=False,
       classifiers=[
-            'Programming Language :: Python :: 3.8'
+            'Programming Language :: Python :: 3.11',
+            'Programming Language :: Python :: 3.12'
       ]
       )

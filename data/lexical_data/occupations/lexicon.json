@@ -1,0 +1,18 @@
+{
+  "domain": "occupations",
+  "vocab_version": "2026-10-23",
+  "vocab": "vocab.csv",
+  "frequencies": "USE_frequencies.csv",
+  "phonological_matrix": "USE_phonological_matrix.csv",
+  "vocab_fingerprint": "sha256:131c9c97064984dd",
+  "embeddings": {
+    "use": {
+      "file": "USE_embeddings.csv",
+      "model": "https://tfhub.dev/google/universal-sentence-encoder/4",
+      "template": null,
+      "dim": 512,
+      "round": 3,
+      "vocab_fingerprint": "sha256:131c9c97064984dd"
+    }
+  }
+}

@@ -1,14 +1,16 @@
 import os
 import pytest
 from forager.cues import *
+from forager.lexicon import read_manifest
 import numpy as np
 import pandas as pd
 
 parentfolder = os.path.join(os.path.dirname(__file__), "../../data/")
 lexical_folder = parentfolder + "lexical_data/animals/"
+manifest = read_manifest('animals', parentfolder + "lexical_data")
 
-path_to_embeddings = lexical_folder + "USE_embeddings.csv"
-path_to_frequencies = lexical_folder + "USE_frequencies.csv"
+path_to_embeddings = lexical_folder + manifest['embeddings']['use']['file']
+path_to_frequencies = lexical_folder + manifest['frequencies']
 
 freq_data = pd.read_csv(path_to_frequencies, header=None)
 labels = freq_data[0].values.tolist()
@@ -27,14 +29,14 @@ def test_create_history_variables():
     assert len(freq_list) == len(freq_history)
     assert len(phon_list) == len(phon_history)
 
-def test_create_semantic_matrix(tmp_path):
+def test_create_semantic_matrix():
     if not os.path.exists(path_to_embeddings):
         pytest.skip("Embeddings file not found")
-    # write the generated matrix to a temporary folder, not over the packaged lexical data
-    semantic_matrix = create_semantic_matrix(path_to_embeddings, str(tmp_path))
+    semantic_matrix = create_semantic_matrix(path_to_embeddings)
     diagonal = np.diag(semantic_matrix)
-    # check that the diagonal is all 1s and the range of the matrix is [-1,1]
-    assert diagonal.sum() == len(diagonal) and np.all(semantic_matrix) <= 1 and np.all(semantic_matrix) >= -1
+    # the diagonal is 1 and the matrix is in [-1, 1]
+    assert np.allclose(diagonal, 1) and semantic_matrix.max() <= 1 + 1e-9 and semantic_matrix.min() >= -1 - 1e-9
+    assert np.array_equal(create_semantic_matrix(path_to_embeddings, decimals=3), np.round(semantic_matrix, 3))
 
 def test_normalized_edit_distance():
     w1 = "hello"

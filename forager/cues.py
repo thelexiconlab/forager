@@ -8,6 +8,7 @@ import re
 from tqdm import tqdm
 import time
 import pickle  # for saving and loading the wordbreak_labels
+from forager.lexicon import read_embeddings, cosine_matrix
 
 
 '''
@@ -95,24 +96,22 @@ def get_labels_and_frequencies(path_to_frequencies):
 
     return labels, freq_matrix
 
-def create_semantic_matrix(path_to_embeddings, path_for_lexical_data):
+def create_semantic_matrix(embeddings, decimals=None):
     '''
         Description:
-            Takes in N word embeddings and returns a semantic similarity matrix (NxN np.array)
+            Takes in N word embeddings and returns a semantic similarity matrix (NxN np.array).
+            The lexical data store embeddings, not this matrix; forager.lexicon computes it when
+            the data load.
         Args:
-            (1) path_to_embeddings (str): path to a .csv file containing N word embeddings of size D each (DxN array)
+            (1) embeddings: NxD array, or path to a .npy file (NxD) or to a .csv file with one
+                column of size D per word
+            (2) decimals: round the similarities to this many decimals (None: no rounding)
         Returns: 
             (1) semantic_matrix: semantic similarity matrix (NxN np.array)
     '''
-    embeddings = pd.read_csv(path_to_embeddings, encoding="unicode-escape").transpose().values
-    N = len(embeddings)
-    
-    semantic_matrix = 1-scipy.spatial.distance.cdist(embeddings, embeddings, 'cosine').reshape(-1)
-    semantic_matrix = semantic_matrix.reshape((N,N))
-    # convert to dataframe without header or index
-    semantic_matrix_df = pd.DataFrame(semantic_matrix)
-    semantic_matrix_df.to_csv(path_for_lexical_data + '/USE_semantic_matrix.csv', header=False, index=False)
-    return semantic_matrix
+    if isinstance(embeddings, str):
+        embeddings = read_embeddings(embeddings)
+    return cosine_matrix(embeddings, decimals)
 
 class phonology_funcs:
     '''
@@ -223,7 +222,7 @@ class phonology_funcs:
 
         start_time = time.time()
         phon_matrix_df = pd.DataFrame(sim)
-        phon_matrix_df.to_csv(path_for_lexical_data + '/USE_phon_matrix.csv', header=False, index=False)
+        phon_matrix_df.to_csv(path_for_lexical_data + '/phonological_matrix.csv', header=False, index=False)
         print(f"Time taken to save the matrix: {time.time() - start_time:.6f} seconds")
 
         return sim
@@ -265,7 +264,7 @@ class phonology_funcs:
 
         start_time = time.time()
         phon_matrix_df = pd.DataFrame(sim)
-        phon_matrix_df.to_csv(path_for_lexical_data + '/USE_new_phon_matrix.csv', header=False, index=False)
+        phon_matrix_df.to_csv(path_for_lexical_data + '/new_phonological_matrix.csv', header=False, index=False)
         print(f"Time taken to save the matrix: {time.time() - start_time:.6f} seconds")
 
         return sim
@@ -290,7 +289,7 @@ class phonology_funcs:
         print(phonology_funcs.normalized_edit_distance(phon1, phon2))
     
     def check_phon_matrix(path_for_lexical_data):
-        phon_matrix = np.loadtxt(path_for_lexical_data +'USE_new_phon_matrix.csv',delimiter=',')
+        phon_matrix = np.loadtxt(path_for_lexical_data +'new_phonological_matrix.csv',delimiter=',')
         print("shape of phon_matrix: ", phon_matrix.shape)
         labels = pd.read_csv(path_for_lexical_data +'vocab_semantigories.csv')['word'].values.tolist()
         # generate 5 random pairs of words
@@ -312,24 +311,24 @@ class phonology_funcs:
         if phon_matrix.shape[0] != phon_matrix.shape[1]:
             raise ValueError("Phonological matrix is not square")
 
-def compress_matrix(cuetype, domain):
+def compress_matrix(path_in, path_out):
     '''
         Description:
-            Takes in a similarity matrix and reduces each value up to 3 decimal places
+            Reads a similarity matrix CSV and writes it with each value rounded to 3 decimal places
+            (the shipped USE semantic and phonological matrices were made this way)
         Args:
-            (1) df: similarity matrix (NxN np.array)
+            (1) path_in: path to the similarity matrix CSV (NxN, no header)
+            (2) path_out: path for the rounded matrix
         Returns: 
-            (1) compressed_matrix: lower triangular matrix (NxN np.array)
+            (1) compressed_matrix: the rounded matrix (NxN DataFrame)
     '''
-    # if sem = then USE_semantic_matrix.csv, if phon = then USE_phonological_matrix.csv
-    df = pd.read_csv(f'../data/lexical_data/{domain}/USE_{cuetype}_matrix.csv', header=None)
+    df = pd.read_csv(path_in, header=None)
     compressed_matrix = np.round(df, 3)
     # write compressed_matrix to csv without header or index
-    compressed_matrix.to_csv(f'../data/lexical_data/{domain}/USE_{cuetype}_matrix_compressed.csv', header=False, index=False)
+    compressed_matrix.to_csv(path_out, header=False, index=False)
     return compressed_matrix
 
 ### SAMPLE RUN CODE ###
-#create_semantic_matrix('../data/lexical_data/USE_embeddings.csv')
 # v = pd.read_csv('../data/lexical_data/animals/vocab_semantigories.csv')['word'].values.tolist()
 # print("length of v: ", len(v))
 # phonology_funcs.create_phonological_matrix(v, '../data/lexical_data/animals')
@@ -337,5 +336,5 @@ def compress_matrix(cuetype, domain):
 # phonology_funcs.get_phonological_similarity('able seaman', 'accounts payable')
 # phonology_funcs.check_phon_matrix('../data/lexical_data/occupations/')
 
-# compress_matrix('semantic', 'occupations')
+# compress_matrix('phonological_matrix.csv', 'phonological_matrix_compressed.csv')
 # compress_matrix('phonological', 'occupations')

@@ -4,17 +4,18 @@ import pandas as pd
 import numpy as np
 from forager.foraging import forage
 from forager.cues import create_history_variables
+from forager.lexicon import load_lexicon
 from forager.switch import switch_simdrop
 
 # Load current lexical data (animals domain)
 parentfolder = os.path.join(os.path.dirname(__file__), "../../data/")
 lexical_folder = parentfolder + "lexical_data/animals/"
 
-sim_matrix = np.loadtxt(lexical_folder + "USE_semantic_matrix.csv", delimiter=',')
-phon_matrix = np.loadtxt(lexical_folder + "USE_phonological_matrix.csv", delimiter=',')
-freq_data = pd.read_csv(lexical_folder + "USE_frequencies.csv", header=None)
-labels = freq_data[0].values.tolist()
-freq_matrix = np.array(freq_data[1])
+lexicon = load_lexicon('animals', 'use', data_dir=parentfolder + "lexical_data")
+sim_matrix = lexicon.semantic_matrix
+phon_matrix = lexicon.phonological_matrix
+labels = lexicon.labels
+freq_matrix = lexicon.frequencies
 
 # Example fluency list from animals_sample.txt (subject 51)
 ex_list = ['dog', 'cat', 'bird', 'fish', 'horse', 'cow', 'pig', 'goat',

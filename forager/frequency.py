@@ -1,34 +1,23 @@
-
-import urllib
-import requests
 import pandas as pd
 from tqdm import tqdm
-import numpy as np
-import re
 from wordfreq import zipf_frequency
 
-def get_frequencies(embeddings,path_for_lexical_data):
+
+def get_frequencies(words, path_for_lexical_data=None):
     '''
         Description:
-            Creates a CSV file of frequencies for each word in the vocabulary, obtained from the wordfreq package.
-            The first column is the word, the second is the log count, and the third is the raw count.
-            The resulting file is saved in the data/lexical data folder.
+            Word frequencies from the wordfreq package (Zipf scale, English). Words that wordfreq
+            doesn't know get .0001.
         Args:
-            (1) embeddings: path to the CSV file of semantic embeddings
+            (1) words: list of words, in vocab order
+            (2) path_for_lexical_data: if given, the frequencies are also saved there as
+                frequencies.csv (two columns, word and log count, no header)
+        Returns:
+            a DataFrame with columns 'item' and 'log_count'
     '''
-    data = pd.read_csv(embeddings) 
-    items = data.columns.to_list()
-
-    items_and_counts = []
-    for item in tqdm(items):
-        count = zipf_frequency(item, 'en')
-        items_and_counts.append((item, count))
-        
-    item_counts_df = pd.DataFrame(items_and_counts, columns=['item','log_count'])
-    
+    items_and_counts = [(item, zipf_frequency(item, 'en')) for item in tqdm(words)]
+    item_counts_df = pd.DataFrame(items_and_counts, columns=['item', 'log_count'])
     item_counts_df.loc[item_counts_df['log_count'] == 0, 'log_count'] = .0001
-    
-    item_counts_df.to_csv(path_for_lexical_data + '/USE_frequencies.csv', index=False, header=None)
-    return None
-
-#get_frequencies('data/lexical data/semantic_embeddings.csv')
+    if path_for_lexical_data is not None:
+        item_counts_df.to_csv(path_for_lexical_data + '/frequencies.csv', index=False, header=None)
+    return item_counts_df

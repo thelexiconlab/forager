@@ -7,6 +7,7 @@ import difflib
 import unicodedata
 from collections import defaultdict
 from wordfreq import zipf_frequency
+from forager.lexicon import data_path
 
 
 # ===== BEGIN shared input cleaning: keep byte-identical in forager and forager-web utils.py =====
@@ -495,13 +496,13 @@ def prepareData(path, domain, time_type='cumulative', time_units='s', oov_choice
         Returns:
             data (list), report (DataFrame, the evaluation results) and clean_df (DataFrame, the processed data).
     '''
-    labels_path = 'data/lexical_data/' + domain + '/USE_frequencies.csv'
+    labels_path = data_path(domain, 'frequencies')
     return _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeats, corrections)
 
 
 def prepareData_colab(path, time_type='cumulative', time_units='s', oov_choice=None, remove_repeats=False, corrections=None):
     '''Same as prepareData, for the Colab notebook, which uses the animals data.'''
-    labels_path = 'data/lexical_data/animals/USE_frequencies.csv'
+    labels_path = data_path('animals', 'frequencies')
     return _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeats, corrections)
 
 

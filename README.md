@@ -30,17 +30,17 @@ We also provide a conda environment yaml file for those who wish to use the pack
 
 ## Installation Requirements
 
-Requires Python 3.8 or later (tested with Python 3.8 and 3.11).
+Requires Python 3.11 or later (tested with Python 3.11).
 
 Requirements (see `requirements.txt`):
 
-- nltk>=3.6
-- numpy>=1.20
-- pandas>=1.3
-- pytest>=6.2
-- scipy>=1.6
-- requests>=2.25
-- tqdm>=4.59
+- nltk>=3.8
+- numpy>=1.23.2
+- pandas>=1.5
+- pytest>=7.0
+- scipy>=1.9.2
+- tqdm>=4.64
+- wordfreq>=3.1
 
 ## Input File Format
 
@@ -129,6 +129,10 @@ In order to utilize the package, there are a few key parameters that must be sat
     12. remove_repeats (optional): The --remove_repeats flag removes consecutive repeats of an item within a list (e.g. "cat, cat" becomes "cat"). Repeats are found after matching items to the vocabulary, so a misspelled repeat ("zebra, zebrra") also counts. Without the flag, repeats are kept and listed in evaluation_results.csv
 
     13. corrections (optional): The --corrections flag takes the path to a file with two columns (with a header): an item as written in your data and its replacement, e.g. "doogang,dugong". These replacements are applied before items are matched to the vocabulary
+
+    14. embeddings (optional): The --embeddings flag chooses the word embeddings for the semantic similarities: 'use' (Universal Sentence Encoder, the default) or 'gte' (thenlper/gte-large; available for animals). The embedding model, the vocabulary version and a fingerprint of the vocabulary are saved in run_info.json in the results
+
+    15. seed (optional): The --seed flag sets the seed for the start values of the model fits (default: 0). The same file and seed give the same betas, with or without --parallel
 
 Below are sample executions to execute the code, on example data we provide with our package:
 
@@ -244,7 +248,7 @@ The source code for these methods can be found inside `forager/cues.py`. We curr
 
 Semantic Similarity Matrix Generation
 
-- The semantic similarity matrix is generated using an underlying semantic representational model ("embeddings"). The package currently uses the word2vec model and computes pairwise cosine similarity for all items in the space (indexed by the size of embeddings).
+- The semantic similarity matrix is the pairwise cosine similarity of the word embeddings of all items in the vocabulary, computed when the lexical data are loaded (`forager/lexicon.py`). Each domain folder in `data/lexical_data/` has a `lexicon.json` file that lists its vocabulary, frequency, phonological and embedding files. The USE similarities are rounded to 3 decimals, as in the earlier USE similarity matrices.
 
 Phonological Matrix Generation
 
@@ -264,7 +268,7 @@ We also provide functions to obtain embeddings and frequency data for a given vo
 
 Embeddings
 
-- We use the Universal Sentence Encoder to obtain word embeddings for a given vocabulary set. We use the model trained with a deep averaging network (DAN) encoder.
+- `forager/embeddings.py` embeds words with GTE (`thenlper/gte-large`, through sentence-transformers) or the Universal Sentence Encoder (the model trained with a deep averaging network (DAN) encoder). Running forager on the lexical data we provide needs neither. To make new embeddings, install the optional dependencies (`pip install 'forager[gte]'` or `pip install 'forager[use]'`) and run `create_lexical_data.py`, e.g. `python create_lexical_data.py --domain animals --embeddings gte`. This saves the embeddings as a `.npy` file in the domain folder and lists them in its `lexicon.json`.
 
 Frequency
 

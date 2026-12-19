@@ -3,6 +3,7 @@ import pytest
 import pandas as pd
 import numpy as np
 from forager.cues import create_history_variables
+from forager.lexicon import load_lexicon
 from forager.switch import *
 
 '''
@@ -23,12 +24,11 @@ ex_times_1 = [2.0, 4.5, 7.0, 11.0, 18.0, 25.0] # cumulative response times in se
 parentfolder = os.path.join(os.path.dirname(__file__), "../../data/")
 norms = pd.read_csv(parentfolder + "norms/animals_snafu_scheme_vocab.csv", encoding="unicode-escape")
 
-lexical_folder = parentfolder + "lexical_data/animals/"
-freq_matrix = pd.read_csv(lexical_folder + "USE_frequencies.csv", header=None)
-labels = list(freq_matrix[0])
-freq_matrix = np.array(freq_matrix[1])
-sim_matrix = pd.read_csv(lexical_folder + 'USE_semantic_matrix.csv', delimiter=',', header=None).values
-phon_matrix = pd.read_csv(lexical_folder + 'USE_phonological_matrix.csv', header=None).values
+lexicon = load_lexicon('animals', 'use', data_dir=parentfolder + "lexical_data")
+labels = lexicon.labels
+freq_matrix = lexicon.frequencies
+sim_matrix = lexicon.semantic_matrix
+phon_matrix = lexicon.phonological_matrix
 
 phon_matrix[phon_matrix <= 0] = .0001
 sim_matrix[sim_matrix <= 0] = .0001
@@ -82,7 +82,7 @@ def test_delta():
     '''
     assert switch_delta(ex_list_1,history_vars[0],0.5,0.5) == [2, 0, 1, 0, 1, 0]
     assert switch_delta(ex_list_1,history_vars[0],0,0) == [2, 0, 1, 0, 1, 0]
-    assert switch_delta(ex_list_1,history_vars[0],1,1) == [2, 0, 0, 0, 1, 0] # updated: USE_semantic_matrix has different similarity values than old similaritymatrix
+    assert switch_delta(ex_list_1,history_vars[0],1,1) == [2, 0, 0, 0, 1, 0] # updated: the USE similarities differ from the old similaritymatrix
 
 def test_slope_difference():
     '''

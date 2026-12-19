@@ -1,4 +1,22 @@
+import zlib
 import numpy as np
+
+# default seed for the start values of the model fits (run_foraging.py --seed)
+DEFAULT_SEED = 0
+
+
+def start_rng(subject, seed=DEFAULT_SEED):
+    '''
+        Random generator for the start values of one subject's model fits.
+
+        It is seeded from `seed` and the subject's ID, not from the order in which subjects are
+        processed, so a file gives the same betas with and without --parallel.
+
+        Args:
+            subject: the subject's ID, or (ID, timepoint) when the file has timepoints.
+            seed (int): non-negative base seed.
+    '''
+    return np.random.default_rng([seed, zlib.crc32(str(subject).encode('utf-8'))])
 
 
 class forage:

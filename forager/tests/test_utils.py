@@ -1,4 +1,5 @@
 import builtins
+import json
 import numpy as np
 import pandas as pd
 import pytest
@@ -220,7 +221,9 @@ def test_cleaning_summary_mentions_removed_items():
 def domain_dir(tmp_path, monkeypatch):
     folder = tmp_path / 'data' / 'lexical_data' / 'test'
     folder.mkdir(parents=True)
-    pd.DataFrame({'word': VOCAB, 'logct': FREQS}).to_csv(folder / 'USE_frequencies.csv', header=False, index=False)
+    pd.DataFrame({'word': VOCAB, 'logct': FREQS}).to_csv(folder / 'frequencies.csv', header=False, index=False)
+    # prepareData finds the frequencies file through the manifest
+    (folder / 'lexicon.json').write_text(json.dumps({'frequencies': 'frequencies.csv'}))
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -272,9 +275,7 @@ def test_prepareData_remove_repeats_and_corrections_file(domain_dir, monkeypatch
 
 def test_prepareData_colab_uses_the_same_cleaning(domain_dir, monkeypatch):
     mock_input(monkeypatch, [])
-    folder = domain_dir / 'data' / 'lexical_data' / 'animals'
-    folder.mkdir()
-    (domain_dir / 'data' / 'lexical_data' / 'test' / 'USE_frequencies.csv').rename(folder / 'USE_frequencies.csv')
+    (domain_dir / 'data' / 'lexical_data' / 'test').rename(domain_dir / 'data' / 'lexical_data' / 'animals')
     path = write(domain_dir / 'c.txt', "id\tentry\n1\tCATS\n1\tx\n1\tpolar-bear\n")
     data, report, clean_df = prepareData_colab(path, oov_choice='e')
     assert data == [(1, ['cat', 'polar bear'])]

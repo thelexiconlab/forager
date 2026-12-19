@@ -1,0 +1,44 @@
+{
+  "domain": "animals",
+  "vocab_version": "2026-10-23",
+  "vocab": "vocab.csv",
+  "frequencies": "USE_frequencies.csv",
+  "phonological_matrix": "USE_phonological_matrix.csv",
+  "vocab_fingerprint": "sha256:769b250253229958",
+  "embeddings": {
+    "use": {
+      "file": "USE_embeddings.csv",
+      "model": "https://tfhub.dev/google/universal-sentence-encoder/4",
+      "template": null,
+      "dim": 512,
+      "round": 3,
+      "vocab_fingerprint": "sha256:769b250253229958"
+    },
+    "gte": {
+      "file": "gte-large_embeddings.npy",
+      "model": "thenlper/gte-large",
+      "template": null,
+      "dim": 1024,
+      "round": null,
+      "normalized": true,
+      "precision": "float32",
+      "vocab_fingerprint": "sha256:769b250253229958",
+      "created": "2026-12-19",
+      "sentence_transformers": "6.3.0",
+      "torch": "2.15.0+cu132"
+    },
+    "gte_template": {
+      "file": "gte-large_an-animal_embeddings.npy",
+      "model": "thenlper/gte-large",
+      "template": "an animal: {}",
+      "dim": 1024,
+      "round": null,
+      "normalized": true,
+      "precision": "float32",
+      "vocab_fingerprint": "sha256:769b250253229958",
+      "created": "2026-12-19",
+      "sentence_transformers": "6.3.0",
+      "torch": "2.15.0+cu132"
+    }
+  }
+}
