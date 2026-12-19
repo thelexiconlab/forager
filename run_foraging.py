@@ -4,7 +4,7 @@ from scipy.optimize import minimize
 from forager.foraging import forage
 from forager.switch import *
 from forager.cues import create_history_variables
-from forager.utils import prepareData
+from forager.utils import prepareData, add_unk
 import pandas as pd
 import numpy as np
 import os, sys
@@ -55,7 +55,7 @@ pei_prior_grid = [round(p, 1) for p in np.arange(0.1, 1.0, 0.1)]
 
 
 #Methods
-def retrieve_data(path, domain, time_type='cumulative', time_units='s'):
+def retrieve_data(path, domain, time_type='cumulative', time_units='s', remove_repeats=False, corrections=None):
     """
     1. Verify that data path exists
 
@@ -63,7 +63,10 @@ def retrieve_data(path, domain, time_type='cumulative', time_units='s'):
     if os.path.exists(path) == False:
         ex_str = "Provided path to data \"{path}\" does not exist. Please specify a proper path".format(path=path)
         raise Exception(ex_str)
-    data = prepareData(path, domain, time_type=time_type, time_units=time_units)
+    if corrections is not None and os.path.exists(corrections) == False:
+        raise Exception("Provided path to corrections \"{path}\" does not exist. Please specify a proper path".format(path=corrections))
+    data = prepareData(path, domain, time_type=time_type, time_units=time_units,
+                       remove_repeats=remove_repeats, corrections=corrections)
     return data
 
 def get_lexical_data(domain):
@@ -432,6 +435,10 @@ def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False
             type argument is None.
     """
     norms, similarity_matrix, phon_matrix, frequency_list, labels = get_lexical_data(domain)
+    # items without a vocabulary match become 'UNK' with the 'r' choice; add UNK only when it is used,
+    # so the models' vocabulary is unchanged for data without it
+    if any('UNK' in item[1] for item in data):
+        labels, similarity_matrix, phon_matrix, frequency_list = add_unk(labels, similarity_matrix, phon_matrix, frequency_list)
 
     lexical_list = []
     switch_list = []
@@ -585,6 +592,8 @@ parser.add_argument('--fall', type=float, default=None, help='fix fall threshold
 parser.add_argument('--pei_alpha', type=float, default=None, help='fix PEI alpha (semantic vs phonological weight), in [0, 1] (default: grid 0.0-1.0)')
 parser.add_argument('--pei_beta', type=float, default=None, help='fix PEI beta (similarity vs timing weight), in [0, 1] (default: grid 0.0-1.0)')
 parser.add_argument('--pei_prior', type=float, default=None, help='fix PEI prior probability of clustering, in (0, 1) (default: grid 0.1-0.9)')
+parser.add_argument('--remove_repeats', action='store_true', help='remove consecutive repeats of an item within a list (e.g. "cat, cat"); they are reported either way')
+parser.add_argument('--corrections', type=str, default=None, help='path to a file with two columns, entry and replacement, applied before matching items to the vocabulary')
 
 args = parser.parse_args()
 
@@ -620,7 +629,8 @@ oname = os.path.join(output_dir, file_name)
 
 
 if args.pipeline == 'evaluate_data':
-    data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units)
+    data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
+        remove_repeats=args.remove_repeats, corrections=args.corrections)
     with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
         # Save the first DataFrame as a CSV file inside the zip
         with zipf.open('evaluation_results.csv', 'w') as csvf:
@@ -642,7 +652,8 @@ if args.pipeline == 'evaluate_data':
 
 elif args.pipeline == 'lexical':
     # Retrieve the Data for Getting Lexical Info
-    data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units)
+    data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
+        remove_repeats=args.remove_repeats, corrections=args.corrections)
     # Run subroutine for getting strictly the similarity & frequency values
     lexical_results, _, _ = run_pipeline(data, args.domain)
     ind_stats = indiv_desc_stats(lexical_results)
@@ -682,7 +693,8 @@ elif args.pipeline == 'switches':
     # Run subroutine for getting strictly switch outputs 
     # Run subroutine for getting model outputs
     print("Checking Data ...")
-    data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units)
+    data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
+        remove_repeats=args.remove_repeats, corrections=args.corrections)
     print("Running Pipeline ...")
     lexical_results, switch_results, _ = run_pipeline(data, args.domain, switch_type=args.switch,
         parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params)
@@ -740,7 +752,8 @@ elif args.pipeline == 'models':
         parser.error(f"Please specify a proper switch method (e.g. {switch_methods})")
     # Run subroutine for getting model outputs
     print("Checking Data ...")
-    data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units)
+    data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
+        remove_repeats=args.remove_repeats, corrections=args.corrections)
     print("Running Pipeline ...")
     lexical_results, switch_results, forager_results = run_pipeline(
         data, args.domain, switch_type=args.switch, model_type=args.model,

@@ -2,7 +2,7 @@ from scipy.optimize import minimize
 from forager.foraging import forage
 from forager.switch import switch_delta, switch_multimodal, switch_simdrop, switch_norms_associative, switch_norms_categorical, switch_slope_difference, switch_pei, cluster_lengths
 from forager.cues import create_history_variables
-from forager.utils import prepareData_colab
+from forager.utils import prepareData_colab, add_unk
 import pandas as pd
 import numpy as np
 import os, sys
@@ -259,6 +259,9 @@ def run_pipeline(data, switch_type=None, model_type=None):
             type argument is None.
     """
     norms, similarity_matrix, phon_matrix, frequency_list, labels = get_lexical_data()
+    # items without a vocabulary match become 'UNK' with the 'r' choice; add UNK only when it is used
+    if any('UNK' in item[1] for item in data):
+        labels, similarity_matrix, phon_matrix, frequency_list = add_unk(labels, similarity_matrix, phon_matrix, frequency_list)
 
     lexical_list = []
     switch_list = []

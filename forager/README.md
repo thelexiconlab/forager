@@ -43,4 +43,4 @@ This contains functions for getting word frequency values (Zipf frequencies) wit
 
 ### utils.py
 
-This contains all helper functions needed in our work. It currently contains the prepareData function which helps with making fluency data amenable to our package/analysis pipeline.
+This contains all helper functions needed in our work. It currently contains the prepareData function which helps with making fluency data amenable to our package/analysis pipeline, and `clean_fluency_data`, the input cleaning that prepareData uses. The block between the `BEGIN shared input cleaning` and `END shared input cleaning` comments must stay byte-identical to the one in forager-web's `forager/utils.py`.
