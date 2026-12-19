@@ -13,6 +13,19 @@
       "dim": 512,
       "round": 3,
       "vocab_fingerprint": "sha256:131c9c97064984dd"
+    },
+    "gte": {
+      "file": "gte-large_embeddings.npy",
+      "model": "thenlper/gte-large",
+      "template": null,
+      "dim": 1024,
+      "round": null,
+      "normalized": true,
+      "precision": "float32",
+      "vocab_fingerprint": "sha256:131c9c97064984dd",
+      "created": "2026-12-19",
+      "sentence_transformers": "6.3.0",
+      "torch": "2.16.0+cpu"
     }
   }
 }
