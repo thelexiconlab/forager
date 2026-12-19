@@ -172,7 +172,7 @@ def test_pei_probabilities():
                                   prior_probability=0.5, return_probabilities=True)
     # tolerance instead of exact rounding: small changes in the lexical data (e.g. similarities stored
     # with 3 decimals since #43) move probabilities near a rounding boundary (0.475 for the 4th word)
-    expected = [.55, .30, .48, .80, .60, .57, .61, .63, .81, .19, .80, .55, .35, .51]
+    expected = [.55, .30, .48, .80, .60, .57, .61, .63, .81, .19, .80, .54, .34, .51]  # semantic and phonological z-scored before mixing
     assert np.allclose(probs[1:15], expected, atol=0.01)
     assert decisions == [2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 1]
 
@@ -204,3 +204,38 @@ def test_slope_difference_with_unusable_times():
         decisions, slope_diffs = switch_slope_difference(ex_list_1, times)
         assert decisions == [2] * len(ex_list_1)
         assert len(slope_diffs) == 0
+
+
+def test_zscore_consecutive():
+    '''
+    The placeholder (first value) is left out; equal values give zeros; short lists give an empty array.
+    '''
+    from forager.switch import _zscore_consecutive
+    z = _zscore_consecutive([0.0001, 0.2, 0.4, 0.6])
+    assert len(z) == 3
+    assert np.allclose(z, [-1.224744871, 0, 1.224744871])
+    assert np.allclose(_zscore_consecutive([0.0001, 0.5, 0.5, 0.5]), 0)
+    assert len(_zscore_consecutive([0.0001])) == 0
+
+
+def test_alpha_mixing_does_not_depend_on_the_similarity_scale():
+    '''
+    Semantic and phonological similarity are z-scored within the list before alpha mixes them, so
+    rescaling the semantic similarities (as GTE's narrow cosine range does) leaves every alpha method
+    unchanged, and alpha = 1 gives the semantic-only methods.
+    '''
+    data = pd.read_csv(parentfolder + "fluency_lists/animals_timings_Lundin_et_al_2023.csv")
+    subj = data[data['SID'] == 50001]
+    words, times = subj['entry'].tolist(), subj['time'].tolist()
+    hv = create_history_variables(words, labels, sim_matrix, freq_matrix, phon_matrix)
+    sem, phon = hv[0], hv[4]
+    narrow = [sem[0]] + [0.7 + 0.2 * s for s in sem[1:]]   # same order, a fifth of the spread
+    _, sd = switch_slope_difference(words, times)
+    for a in [0, 0.3, 0.8, 1]:
+        assert switch_multimodal(words, narrow, phon, a) == switch_multimodal(words, sem, phon, a)
+        assert switch_multimodaldelta(words, narrow, phon, 0.5, 0.5, a) == switch_multimodaldelta(words, sem, phon, 0.5, 0.5, a)
+        d1, p1 = switch_pei(words, times, narrow, phon, slope_diffs=sd, alpha=a, return_probabilities=True)
+        d2, p2 = switch_pei(words, times, sem, phon, slope_diffs=sd, alpha=a, return_probabilities=True)
+        assert d1 == d2 and np.allclose(p1[1:], p2[1:])
+    assert switch_multimodal(words, sem, phon, 1) == switch_simdrop(words, sem)
+    assert switch_multimodaldelta(words, sem, phon, 0.5, 0.5, 1) == switch_delta(words, sem, 0.5, 0.5)

@@ -23,6 +23,11 @@ Methods for calculating switches in Semantic Foraging methods.
 
         (4) Multimodal Simdrop: An extension of the Similarity Drop Method to include phonological similarity in the heuristic
 
+        Multimodal Simdrop, Multimodal Delta and PEI mix semantic and phonological similarity with a weight alpha.
+        Both are z-scored within the list before mixing, so alpha weighs the two cues the same way whatever
+        the embedding model (GTE cosines vary several times less within a list than USE cosines or
+        phonological similarity, so mixing raw values would give semantics far less weight under GTE).
+
         (5) Delta Similarity: A method for predicting switches proposed by Nancy Lundin in her dissertation to bypass limitations
             of simdrop model, and allow for consecutive switches, and accounts for small dips in similarity that simdrop may
             deem a switch, which may actually be due to "noise"
@@ -47,6 +52,37 @@ Methods for calculating switches in Semantic Foraging methods.
     
 '''
 
+
+def _zscore_consecutive(similarities):
+    '''
+        Z-scores the similarities between consecutive items of a list, for mixing semantic and
+        phonological similarity with alpha. The first value is a placeholder (the first item has no
+        preceding item) and is left out.
+
+        Args:
+            similarities (list, size = L): similarities from create_history_variables; the first is a placeholder
+
+        Returns:
+            np.ndarray, size L - 1: z-scores (population SD) of similarities[1:]; zeros if they are all equal
+    '''
+    values = np.asarray(similarities, dtype=float)[1:]
+    if len(values) == 0:
+        return values
+    sd = values.std()
+    if sd < 1e-12:
+        return np.zeros(len(values))
+    return (values - values.mean()) / sd
+
+def _mix_similarities(semantic_similarity, phonological_similarity, alpha):
+    '''
+        alpha * z(semantic) + (1 - alpha) * z(phonological), z-scored within the list (see _zscore_consecutive).
+
+        Returns:
+            np.ndarray, size L: the mixed similarities, with -inf for the first item, below every
+            mixed value (as the 0.0001 placeholder of create_history_variables is below every similarity)
+    '''
+    mixed = alpha * _zscore_consecutive(semantic_similarity) + (1 - alpha) * _zscore_consecutive(phonological_similarity)
+    return np.concatenate(([-np.inf], mixed))
 
 def switch_simdrop(fluency_list, semantic_similarity):
     '''
@@ -190,7 +226,8 @@ def switch_multimodal(fluency_list,semantic_similarity,phonological_similarity,a
             fluency_list (list, size = L): fluency list to predict switches on
             semantic_similarity (list, size = L): a list of semantic similarities between items in the fluency list, obtained via create_history_variables
             phonological_similarity (list, size = L): a list of phonological similarities between items in the fluency list obtained via create_history_variables
-            alpha (float): alpha parameter that dictates the weight of semantic vs. phonological cue, between 0 and 1
+            alpha (float): alpha parameter that dictates the weight of semantic vs. phonological cue, between 0 and 1.
+                Both similarities are z-scored within the list before mixing.
         Returns:
             multimodalsimdrop (list, size = L): a list of switches, where 0 = no switch, 1 = switch, 2 = boundary case
         
@@ -201,7 +238,7 @@ def switch_multimodal(fluency_list,semantic_similarity,phonological_similarity,a
     
     if alpha > 1 or alpha < 0:
         raise Exception("Alpha parameter must be within range [0,1]")
-    simphon = alpha * np.array(semantic_similarity) + (1 - alpha) * np.array(phonological_similarity)
+    simphon = _mix_similarities(semantic_similarity, phonological_similarity, alpha)
     multimodalsimdrop = []
 
     for k in range(len(fluency_list)):
@@ -288,6 +325,8 @@ def switch_multimodaldelta(fluency_list, semantic_similarity, phonological_simil
             semantic_similarity (list, size = L): a list of semantic similarities between items in the fluency list, obtained via create_history_variables
             rise_thresh (float): after a switch occurs, the threshold that the increase in z-scored similarity must exceed to be a cluster  
             fall_thresh (float): while in a cluster, the threshold that the decrease in z-scored similarity must exceed to be a switch
+            alpha (float): weight of the semantic vs. phonological cue, between 0 and 1. Both similarities
+                are z-scored within the list before mixing.
 
         Returns:
             a list, size L, of switches, where 0 = no switch, 1 = switch, 2 = boundary case
@@ -301,7 +340,7 @@ def switch_multimodaldelta(fluency_list, semantic_similarity, phonological_simil
     if alpha > 1 or alpha < 0:
         raise Exception("Alpha parameter must be within range [0,1]")
     
-    simphon = alpha * np.array(semantic_similarity) + (1 - alpha) * np.array(phonological_similarity)
+    simphon = _mix_similarities(semantic_similarity, phonological_similarity, alpha)
 
     switchVector = [2] # first item designated with 2
 
@@ -464,6 +503,7 @@ def switch_pei(fluency_list, times, semantic_similarity=None, phonological_simil
                 switch_slope_difference.
             alpha (float): weight for semantic vs phonological similarity (0-1).
                 alpha=1.0 uses semantic only, alpha=0.0 phonological only. Default: 0.8.
+                When both are given, each is z-scored within the list before mixing.
             beta (float): weight for similarity vs temporal evidence (0-1).
                 beta=1.0 uses similarity only, beta=0.0 uses slope difference only. Default: 0.5.
             prior_probability (float): prior probability of clustering (0-1).
@@ -502,9 +542,7 @@ def switch_pei(fluency_list, times, semantic_similarity=None, phonological_simil
 
     # Combined similarity (skip first element, which is a placeholder)
     if semantic_similarity is not None and phonological_similarity is not None:
-        combined_similarity = (
-            alpha * np.array(semantic_similarity[1:]) +
-            (1 - alpha) * np.array(phonological_similarity[1:]))
+        combined_similarity = _mix_similarities(semantic_similarity, phonological_similarity, alpha)[1:]
     elif semantic_similarity is not None:
         combined_similarity = np.array(semantic_similarity[1:])
     else:
