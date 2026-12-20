@@ -1,37 +1,33 @@
 {
   "domain": "animals",
   "vocab_version": "2026-10-23",
-  "vocab": "vocab.csv",
-  "frequencies": "USE_frequencies.csv",
-  "phonological_matrix": "USE_phonological_matrix.csv",
+  "frequencies": "frequencies.csv",
+  "phonological_matrix": "phonological_matrix.npz",
   "pronunciations": "pronunciations.json",
   "vocab_fingerprint": "sha256:769b250253229958",
+  "default_vocab_version": "2026-12-20",
+  "vocab_versions": {
+    "2026-12-20": {
+      "removed": "vocab_removed_2026-12-20.csv",
+      "vocab_fingerprint": "sha256:6c3d96fdd75aa429",
+      "vocab_size": 4109
+    }
+  },
   "embeddings": {
     "use": {
-      "file": "USE_embeddings.csv",
+      "file": "USE_embeddings.npy",
       "model": "https://tfhub.dev/google/universal-sentence-encoder/4",
       "template": null,
       "dim": 512,
       "round": 3,
-      "vocab_fingerprint": "sha256:769b250253229958"
+      "vocab_fingerprint": "sha256:769b250253229958",
+      "precision": "float32",
+      "float32_as_decimal": true
     },
     "gte": {
       "file": "gte-large_embeddings.npy",
       "model": "thenlper/gte-large",
       "template": null,
-      "dim": 1024,
-      "round": null,
-      "normalized": true,
-      "precision": "float32",
-      "vocab_fingerprint": "sha256:769b250253229958",
-      "created": "2026-12-19",
-      "sentence_transformers": "6.3.0",
-      "torch": "2.15.0+cu132"
-    },
-    "gte_template": {
-      "file": "gte-large_an-animal_embeddings.npy",
-      "model": "thenlper/gte-large",
-      "template": "an animal: {}",
       "dim": 1024,
       "round": null,
       "normalized": true,

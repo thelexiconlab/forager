@@ -3,7 +3,7 @@ from forager.foraging import forage, start_rng, DEFAULT_SEED
 from forager.switch import switch_delta, switch_multimodal, switch_simdrop, switch_norms_associative, switch_norms_categorical, switch_slope_difference, switch_pei, cluster_lengths
 from forager.cues import create_history_variables
 from forager.utils import prepareData_colab, add_unk
-from forager.lexicon import load_lexicon, data_path
+from forager.lexicon import load_lexicon, read_vocab
 import pandas as pd
 import numpy as np
 import os, sys
@@ -448,7 +448,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
             
             # Save vocab as a CSV file inside the zip
             with zipf.open('forager_vocab.csv', 'w') as csvf:
-                vocab = pd.read_csv(data_path('animals', 'vocab'), encoding="unicode-escape")
+                vocab = pd.DataFrame({'vocab': read_vocab('animals')[0]})
                 vocab.to_csv(csvf, index=False)
 
             print(f"File 'evaluation_results.csv' detailing the changes made to the dataset has been saved in '{oname}'")
@@ -472,7 +472,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
                 processed_df.to_csv(csvf, index=False)
             # Save vocab as a CSV file inside the zip
             with zipf.open('forager_vocab.csv', 'w') as csvf:
-                vocab = pd.read_csv(data_path('animals', 'vocab'), encoding="unicode-escape")
+                vocab = pd.DataFrame({'vocab': read_vocab('animals')[0]})
                 vocab.to_csv(csvf, index=False)
             # save lexical results
             with zipf.open(dname,'w') as csvf:
@@ -514,7 +514,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
             
             # Save vocab as a CSV file inside the zip
             with zipf.open('forager_vocab.csv', 'w') as csvf:
-                vocab = pd.read_csv(data_path('animals', 'vocab'), encoding="unicode-escape")
+                vocab = pd.DataFrame({'vocab': read_vocab('animals')[0]})
                 vocab.to_csv(csvf, index=False)
 
             # save lexical results
@@ -574,7 +574,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
             
             # Save vocab as a CSV file inside the zip
             with zipf.open('forager_vocab.csv', 'w') as csvf:
-                vocab = pd.read_csv(data_path('animals', 'vocab'), encoding="unicode-escape")
+                vocab = pd.DataFrame({'vocab': read_vocab('animals')[0]})
                 vocab.to_csv(csvf, index=False)
             # save lexical results
             with zipf.open(lexical_name,'w') as csvf:

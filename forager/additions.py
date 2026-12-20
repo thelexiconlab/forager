@@ -34,8 +34,8 @@ import time
 import numpy as np
 import pandas as pd
 
-from forager.lexicon import (DEFAULT_DATA_DIR, MANIFEST, domain_dir, read_frequencies, read_manifest,
-                             read_pronunciations, vocab_fingerprint)
+from forager.lexicon import (DEFAULT_DATA_DIR, MANIFEST, read_manifest, read_pronunciations, read_vocab,
+                             removed_words, vocab_fingerprint)
 
 HOME_ENV = 'FORAGER_HOME'
 COLUMNS = ['word', 'log_frequency', 'added', 'source_file', 'accepted_by', 'pronunciation', 'pronunciation_found']
@@ -139,7 +139,7 @@ class AdditionsStore:
         The additions of one domain and embeddings on this computer: where they are, and the base
         data they extend.
     '''
-    def __init__(self, domain, embeddings, data_dir=DEFAULT_DATA_DIR, home=None):
+    def __init__(self, domain, embeddings, data_dir=DEFAULT_DATA_DIR, home=None, vocab_version=None):
         self.domain = domain
         self.embeddings = embeddings
         self.data_dir = data_dir
@@ -148,8 +148,11 @@ class AdditionsStore:
             raise ValueError(f"No '{embeddings}' embeddings for domain '{domain}'.")
         self.manifest = manifest
         self.entry = manifest['embeddings'][embeddings]
-        self.base_labels, _ = read_frequencies(os.path.join(domain_dir(domain, data_dir), manifest['frequencies']))
+        # the base vocabulary of the version; a new version has a new fingerprint, so its own additions
+        self.base_labels, self.base_frequencies, _, self.vocab_version = read_vocab(domain, vocab_version, data_dir)
         self.base_fingerprint = vocab_fingerprint(self.base_labels)
+        # words this version removed as errors: never added back
+        self.removed = set(removed_words(domain, self.vocab_version, data_dir)['word'])
         self.path = additions_dir(domain, embeddings, self.base_fingerprint, home)
 
     @contextlib.contextmanager
@@ -183,7 +186,7 @@ class AdditionsStore:
 
     def meta(self):
         return {'domain': self.domain, 'embeddings': self.embeddings, 'model': self.entry.get('model'),
-                'template': self.entry.get('template'), 'base_vocab_version': self.manifest.get('vocab_version'),
+                'template': self.entry.get('template'), 'base_vocab_version': self.vocab_version,
                 'base_vocab_fingerprint': self.base_fingerprint, 'base_vocab_size': len(self.base_labels)}
 
     def load(self):
@@ -330,11 +333,12 @@ class VocabSession:
             checker (CategoryChecker): optional; default: one for the domain (the NLI model is
                 used if installed; with mode 'base' only if it is already downloaded).
             embed (callable): optional replacement for embed_words (tests).
+            vocab_version (str): version of the base vocabulary (default: the domain's default).
     '''
     def __init__(self, domain, embeddings, mode='expand', data_dir=DEFAULT_DATA_DIR, home=None,
-                 source_file=None, checker=None, embed=None):
+                 source_file=None, checker=None, embed=None, vocab_version=None):
         from forager.category import CategoryChecker, category_entry
-        self.store = AdditionsStore(domain, embeddings, data_dir, home)
+        self.store = AdditionsStore(domain, embeddings, data_dir, home, vocab_version)
         self.domain, self.embeddings, self.data_dir = domain, embeddings, data_dir
         self.requested_mode = mode
         self.notes = []
@@ -364,9 +368,8 @@ class VocabSession:
 
     def vocab(self):
         '''(words, log frequencies) of the vocabulary: base, then additions.'''
-        labels, frequencies = read_frequencies(os.path.join(domain_dir(self.domain, self.data_dir),
-                                                            self.store.manifest['frequencies']))
-        return labels + self.additions.words, np.concatenate([frequencies, self.additions.frequencies])
+        return (self.store.base_labels + self.additions.words,
+                np.concatenate([self.store.base_frequencies, self.additions.frequencies]))
 
     def sources(self):
         return ['base'] * len(self.store.base_labels) + ['addition'] * len(self.additions)
@@ -377,13 +380,16 @@ class VocabSession:
             vocabulary after adding them, a reason for each entry not added, and lines to print.
             Reasons: 'new_word' (a category member, not added because the mode is 'base'),
             'intrusion' (a known English word that is not a category member) and 'not_recognised'
-            (neither in the lists nor accepted by the NLI model).
+            (neither in the lists nor accepted by the NLI model). Words that the base vocabulary
+            version removed as errors are never added.
         '''
         from forager.category import is_known_word
         result = ReviewResult()
         if self.checker is None or not entries:
             return result
         checked = self.checker.check(entries)
+        # a word the vocabulary version removed as an error is not a member, whatever the check says
+        checked = {w: ((False, None, c[2]) if w in self.store.removed else c) for w, c in checked.items()}
         self.check_results.update(checked)
         members = [w for w, (member, _, _) in checked.items() if member]
         if self.mode == 'expand' and members:

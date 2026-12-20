@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import os
@@ -8,7 +9,7 @@ import pandas as pd
 import pytest
 
 from forager.lexicon import (cosine_matrix, describe_lexicon, load_lexicon, read_embeddings, read_manifest,
-                             vocab_fingerprint, write_manifest)
+                             read_phonological, read_vocab, vocab_fingerprint, write_manifest, write_phonological)
 from forager.foraging import start_rng
 from forager.embeddings import apply_template, embed_words
 
@@ -46,22 +47,57 @@ def toy_domain(tmp_path):
 
 # ---------------------------------------------------------------- shipped data
 
+# sha256 (first 16 hex digits) of the float64 arrays that the earlier CSV files gave (2026-10-23
+# vocabulary): USE_semantic_matrix.csv, USE_phonological_matrix.csv, USE_frequencies.csv and the
+# embeddings (USE_embeddings.csv for use). The compact files must give exactly the same arrays.
+SHIPPED_DIGESTS = {
+    'animals/use': {'semantic': '83adb61c3442572e', 'phonological': '18d0f2e6bce7c05f', 'frequencies': '98ba47006be4cb8c', 'embeddings': 'f6dbbcbde7b6c66f'},
+    'animals/gte': {'semantic': '2efbd6619d9b98d0', 'phonological': '18d0f2e6bce7c05f', 'frequencies': '98ba47006be4cb8c', 'embeddings': 'e5466223cc35ac28'},
+    'foods/use': {'semantic': '6f07ea9e872dd2b2', 'phonological': '9e04cd759b9e8af1', 'frequencies': '9773898d339ffcf3', 'embeddings': '69af5d532ebe737b'},
+    'foods/gte': {'semantic': 'aa969f7fa1b9c62f', 'phonological': '9e04cd759b9e8af1', 'frequencies': '9773898d339ffcf3', 'embeddings': 'd3e73ee066f308c1'},
+    'occupations/use': {'semantic': 'c7e5c775f5b538dd', 'phonological': '59240c2e9b818cb0', 'frequencies': '729f1c2f9bb4d020', 'embeddings': '0ea9d4669c0fa2aa'},
+    'occupations/gte': {'semantic': '6a7146d5f1cc13cc', 'phonological': '59240c2e9b818cb0', 'frequencies': '729f1c2f9bb4d020', 'embeddings': '502b284423155eb4'},
+}
+
+
+def _digest(array):
+    return hashlib.sha256(np.ascontiguousarray(array, dtype=np.float64).tobytes()).hexdigest()[:16]
+
+
 @pytest.mark.parametrize('domain', ['animals', 'foods', 'occupations'])
-def test_use_cosine_reproduces_the_shipped_similarity_matrix(domain):
-    '''The USE semantic matrix computed at load time equals the one shipped as a CSV, exactly.'''
-    shipped = os.path.join(lexical_dir, domain, 'USE_semantic_matrix.csv')
-    if not os.path.exists(shipped) or os.path.getsize(shipped) < 1000:
-        pytest.skip("shipped matrix not available (git lfs pull)")
-    lexicon = load_lexicon(domain, 'use', data_dir=lexical_dir)
-    assert np.array_equal(lexicon.semantic_matrix, np.loadtxt(shipped, delimiter=','))
-    assert lexicon.labels == pd.read_csv(os.path.join(lexical_dir, domain, 'vocab.csv'))['vocab'].tolist()
+@pytest.mark.parametrize('embeddings', ['use', 'gte'])
+def test_lexical_data_reproduce_the_earlier_csv_files(domain, embeddings):
+    '''The semantic and phonological matrices, frequencies and embeddings equal those of the earlier CSVs, exactly.'''
+    files_version = read_manifest(domain, lexical_dir)['vocab_version']
+    lexicon = load_lexicon(domain, embeddings, data_dir=lexical_dir, vocab_version=files_version)
+    assert {'semantic': _digest(lexicon.semantic_matrix), 'phonological': _digest(lexicon.phonological_matrix),
+            'frequencies': _digest(lexicon.frequencies), 'embeddings': _digest(lexicon.embeddings)} == \
+        SHIPPED_DIGESTS[f'{domain}/{embeddings}']
+
+
+@pytest.mark.parametrize('domain', ['animals', 'foods', 'occupations'])
+def test_default_version_is_a_subset_of_the_files(domain):
+    files_version = read_manifest(domain, lexical_dir)['vocab_version']
+    lexicon = load_lexicon(domain, 'use', data_dir=lexical_dir, vocab_version=files_version)
+    full = lexicon.semantic_matrix
+    # the default version drops the removed words; every other pair keeps its shipped value
+    default = load_lexicon(domain, 'use', data_dir=lexical_dir)
+    _, _, rows, _ = read_vocab(domain, data_dir=lexical_dir)
+    assert default.labels == [lexicon.labels[i] for i in rows]
+    assert np.array_equal(default.semantic_matrix, full[np.ix_(rows, rows)])
+    assert np.array_equal(default.phonological_matrix, lexicon.phonological_matrix[np.ix_(rows, rows)])
+    assert np.array_equal(default.frequencies, lexicon.frequencies[rows])
 
 
 def test_info_describes_the_data():
+    manifest = read_manifest('animals', lexical_dir)
     info = describe_lexicon('animals', 'use', data_dir=lexical_dir)
     assert info['embeddings'] == 'use' and 'universal-sentence-encoder' in info['embedding_model']
-    assert info['vocab_size'] == 4139
-    assert info['vocab_fingerprint'] == read_manifest('animals', lexical_dir)['vocab_fingerprint']
+    assert info['vocab_version'] == manifest['default_vocab_version'] == '2026-12-20'
+    assert info['vocab_size'] == 4109
+    assert info['vocab_fingerprint'] == manifest['vocab_versions']['2026-12-20']['vocab_fingerprint']
+    old = describe_lexicon('animals', 'use', data_dir=lexical_dir, vocab_version='2026-10-23')
+    assert old['vocab_size'] == 4139 and old['vocab_fingerprint'] == manifest['vocab_fingerprint']
     assert info['similarity'] == 'cosine, rounded to 3 decimals'
 
 
@@ -97,12 +133,84 @@ def test_embeddings_made_for_another_vocabulary_are_caught(toy_domain):
         load_lexicon('toy', 'gte', data_dir=toy_domain)
 
 
+def add_toy_version(data_dir, removed=('dog',), default=True, fingerprint=None):
+    pd.DataFrame({'word': list(removed), 'reason': 'test'}).to_csv(
+        os.path.join(data_dir, 'toy', 'removed.csv'), index=False)
+    manifest = read_manifest('toy', data_dir)
+    manifest['vocab_versions'] = {'v2': {'removed': 'removed.csv', 'vocab_fingerprint': fingerprint}}
+    if default:
+        manifest['default_vocab_version'] = 'v2'
+    write_manifest(manifest, 'toy', data_dir)
+
+
+def test_vocab_version_removes_words_and_keeps_every_other_pair(toy_domain):
+    full = load_lexicon('toy', 'gte', data_dir=toy_domain)
+    add_toy_version(toy_domain, fingerprint=vocab_fingerprint(['cat', 'polar bear']))
+    lexicon = load_lexicon('toy', 'gte', data_dir=toy_domain)
+    assert lexicon.labels == ['cat', 'polar bear']
+    assert lexicon.info['vocab_version'] == 'v2' and lexicon.info['vocab_size'] == 2
+    assert lexicon.info['vocab_fingerprint'] == vocab_fingerprint(['cat', 'polar bear'])
+    keep = np.ix_([0, 2], [0, 2])
+    assert np.array_equal(lexicon.semantic_matrix, full.semantic_matrix[keep])
+    assert np.array_equal(lexicon.phonological_matrix, full.phonological_matrix[keep])
+    assert np.array_equal(lexicon.frequencies, [4.0, 2.5])
+    assert np.array_equal(lexicon.embeddings, full.embeddings[[0, 2]])
+    # the files' version is still available by name
+    old = load_lexicon('toy', 'gte', data_dir=toy_domain, vocab_version='test')
+    assert old.labels == full.labels and old.info['vocab_version'] == 'test'
+    assert describe_lexicon('toy', 'gte', toy_domain)['vocab_version'] == 'v2'
+
+
+def test_vocab_version_default_is_the_files_version_without_default(toy_domain):
+    add_toy_version(toy_domain, default=False)
+    assert read_vocab('toy', data_dir=toy_domain)[3] == 'test'
+    assert read_vocab('toy', 'v2', toy_domain)[0] == ['cat', 'polar bear']
+
+
+def test_vocab_version_errors(toy_domain):
+    add_toy_version(toy_domain)
+    with pytest.raises(ValueError, match=r"No vocabulary version 'v9' for domain 'toy'. Available: test, v2"):
+        load_lexicon('toy', 'gte', data_dir=toy_domain, vocab_version='v9')
+    add_toy_version(toy_domain, removed=('dog', 'lion'))
+    with pytest.raises(ValueError, match=r"not in the vocabulary of 'toy': \['lion'\]"):
+        read_vocab('toy', data_dir=toy_domain)
+    add_toy_version(toy_domain, fingerprint=vocab_fingerprint(['cat']))
+    with pytest.raises(ValueError, match="does not match its fingerprint"):
+        read_vocab('toy', data_dir=toy_domain)
+
+
 def test_csv_embeddings_must_follow_the_vocabulary(tmp_path):
     path = str(tmp_path / 'e.csv')
     pd.DataFrame({'dog': [1, 0], 'cat': [0, 1]}).to_csv(path, index=False)
     assert read_embeddings(path).shape == (2, 2)
     with pytest.raises(ValueError, match='vocabulary order'):
         read_embeddings(path, ['cat', 'dog'])
+
+
+def test_phonological_npz_round_trip(tmp_path):
+    phon = np.array([[1, .2, .125], [.2, 1, .3], [.125, .3, 1]])
+    path = str(tmp_path / 'p.npz')
+    write_phonological(phon, path)
+    back = read_phonological(path)
+    assert np.array_equal(back, phon) and back.dtype == np.float64
+    with pytest.raises(ValueError, match='at most 3 decimals'):
+        write_phonological(np.array([[1, .1234], [.1234, 1]]), path)
+    with pytest.raises(ValueError, match='symmetric'):
+        write_phonological(np.array([[1, .1], [.2, 1]]), path)
+    csv = str(tmp_path / 'p.csv')
+    pd.DataFrame(phon).to_csv(csv, header=False, index=False)
+    assert np.array_equal(read_phonological(csv), phon)
+
+
+def test_float32_embeddings_read_as_decimals(tmp_path):
+    values = np.array([[0.0062779523, -0.00015575877], [0.0718276, 0.1]])   # float32 values as decimal text
+    path = str(tmp_path / 'e.npy')
+    np.save(path, values.astype(np.float32))
+    assert np.array_equal(read_embeddings(path, float32_as_decimal=True), values)
+    assert not np.array_equal(read_embeddings(path).astype(np.float64), values)
+    np.save(path, values)
+    with pytest.raises(ValueError, match='float32'):
+        read_embeddings(path, float32_as_decimal=True)
 
 
 def test_cosine_matrix_rounds_only_when_asked():

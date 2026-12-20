@@ -64,14 +64,16 @@ def retrieve_data(path, domain, time_type='cumulative', time_units='s', remove_r
     data = prepareData(path, domain, time_type=time_type, time_units=time_units,
                        remove_repeats=remove_repeats, corrections=corrections,
                        vocab=session.vocab() if session else None, known_words=known_words(domain) if known_word_rule else None,
-                       review=session.review if session else None)
+                       review=session.review if session else None,
+                       vocab_version=session.store.vocab_version if session else None)
     return data
 
-def get_lexical_data(domain, embeddings='use', additions=None):
+def get_lexical_data(domain, embeddings='use', additions=None, vocab_version=None):
     '''
     Norms, semantic and phonological similarity matrices, frequencies and labels of a domain.
     The semantic matrix is the cosine of the named embeddings (see forager.lexicon); additions
-    (forager.additions.Additions) are appended to the vocabulary.
+    (forager.additions.Additions) are appended to the vocabulary. vocab_version: version of the base
+    vocabulary (default: the domain's default version).
     '''
     animalnormspath =  'data/norms/animals_snafu_scheme_vocab.csv'
     foodnormspath =  'data/norms/foods_snafu_scheme_vocab.csv'
@@ -79,7 +81,7 @@ def get_lexical_data(domain, embeddings='use', additions=None):
     animalnorms = pd.read_csv(animalnormspath, encoding="unicode-escape")
     foodnorms = pd.read_csv(foodnormspath, encoding="unicode-escape")
     norms = [animalnorms, foodnorms]
-    lexicon = load_lexicon(domain, embeddings, additions=additions)
+    lexicon = load_lexicon(domain, embeddings, additions=additions, vocab_version=vocab_version)
 
     return norms, lexicon.semantic_matrix, lexicon.phonological_matrix, lexicon.frequencies, lexicon.labels
 
@@ -413,7 +415,7 @@ def _process_subject(item, labels, similarity_matrix, frequency_list, phon_matri
 
 
 def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False, n_workers=None, switch_params=None,
-                 seed=DEFAULT_SEED, embeddings='use', additions=None):
+                 seed=DEFAULT_SEED, embeddings='use', additions=None, vocab_version=None):
     """Single-pass pipeline that computes lexical, switch, and model results.
 
     Loads lexical data once and processes subjects in parallel using
@@ -432,13 +434,14 @@ def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False
             seeded from it and the subject ID, so results don't depend on --parallel.
         embeddings: name of the embeddings for the semantic similarities ('use' or 'gte').
         additions: vocabulary additions (forager.additions.Additions) to append, or None.
+        vocab_version: version of the base vocabulary, or None for the domain's default.
 
     Returns:
         tuple: (lexical_results, switch_results, model_results) as DataFrames.
             switch_results and model_results are None when their corresponding
             type argument is None.
     """
-    norms, similarity_matrix, phon_matrix, frequency_list, labels = get_lexical_data(domain, embeddings, additions)
+    norms, similarity_matrix, phon_matrix, frequency_list, labels = get_lexical_data(domain, embeddings, additions, vocab_version)
     # items without a vocabulary match become 'UNK' with the 'r' choice; add UNK only when it is used,
     # so the models' vocabulary is unchanged for data without it
     if uses_unk(data):
@@ -629,6 +632,7 @@ parser.add_argument('--remove_repeats', action='store_true', help='remove consec
 parser.add_argument('--corrections', type=str, default=None, help='path to a file with two columns, entry and replacement, applied before matching items to the vocabulary')
 parser.add_argument('--embeddings', type=str, default='use', choices=['use', 'gte'], help="embeddings for the semantic similarities: 'use' (Universal Sentence Encoder, default) or 'gte' (thenlper/gte-large)")
 parser.add_argument('--vocab', type=str, default='expand', choices=['expand', 'base'], help="'expand' (default): unmatched items that are members of the category are added to your local vocabulary (needs forager[gte] for gte embeddings; otherwise runs as 'base'); 'base': use the shipped vocabulary only, to reproduce or share results")
+parser.add_argument('--vocab_version', type=str, default=None, help="version of the shipped vocabulary (default: the latest, 2026-12-20, which removes errors and duplicate spellings from 2026-10-23); use 2026-10-23 to reproduce results made with the earlier vocabulary")
 parser.add_argument('--no_known_words', action='store_true', help="typo-correct items even when they are real words (e.g. 'dinghy' becomes 'dingo'), as forager did before; use it only to reproduce results cleaned that way")
 parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help=f'seed for the start values of the model fits (default: {DEFAULT_SEED}); the same file and seed give the same betas')
 
@@ -672,10 +676,11 @@ oname = os.path.join(output_dir, file_name)
 
 # check the lexical data before cleaning the file; also describes them in run_info.json
 try:
-    lexicon_info = describe_lexicon(args.domain, args.embeddings)
+    lexicon_info = describe_lexicon(args.domain, args.embeddings, vocab_version=args.vocab_version)
 except (FileNotFoundError, ValueError) as e:
     parser.error(str(e))
-session = VocabSession(args.domain, args.embeddings, args.vocab, source_file=os.path.basename(args.data))
+session = VocabSession(args.domain, args.embeddings, args.vocab, source_file=os.path.basename(args.data),
+                       vocab_version=args.vocab_version)
 for note in session.notes:
     print(note)
 
@@ -707,7 +712,8 @@ elif args.pipeline == 'lexical':
         remove_repeats=args.remove_repeats, corrections=args.corrections, session=session,
         known_word_rule=not args.no_known_words)
     # Run subroutine for getting strictly the similarity & frequency values
-    lexical_results, _, _ = run_pipeline(data, args.domain, embeddings=args.embeddings, additions=session.additions)
+    lexical_results, _, _ = run_pipeline(data, args.domain, embeddings=args.embeddings, additions=session.additions,
+        vocab_version=args.vocab_version)
     ind_stats = indiv_desc_stats(lexical_results)
     with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
         # Save the first DataFrame as a CSV file inside the zip
@@ -749,7 +755,7 @@ elif args.pipeline == 'switches':
     print("Running Pipeline ...")
     lexical_results, switch_results, _ = run_pipeline(data, args.domain, switch_type=args.switch,
         parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params, embeddings=args.embeddings,
-        additions=session.additions)
+        additions=session.additions, vocab_version=args.vocab_version)
     ind_stats = indiv_desc_stats(lexical_results, switch_results)
     agg_stats = agg_desc_stats(switch_results)
     with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
@@ -809,7 +815,8 @@ elif args.pipeline == 'models':
     lexical_results, switch_results, forager_results = run_pipeline(
         data, args.domain, switch_type=args.switch, model_type=args.model,
         parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params, seed=args.seed,
-        embeddings=args.embeddings, additions=session.additions)
+        embeddings=args.embeddings, additions=session.additions,
+        vocab_version=args.vocab_version)
 
     ind_stats = indiv_desc_stats(lexical_results, switch_results)
     agg_stats = agg_desc_stats(switch_results, forager_results)

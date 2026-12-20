@@ -10,8 +10,8 @@ phonological matrix are not touched:
 
 For a new domain, give a word list (one word per line), a WordNet branch, or both, and the
 category as a phrase for the category check ("This is <label>.", see forager/category.py). This
-also writes vocab.csv, frequencies.csv, phonological_matrix.csv, pronunciations.json and
-category_terms.txt.gz; the phonological matrix takes a while for big vocabs:
+also writes frequencies.csv (the vocabulary and its frequencies), phonological_matrix.npz,
+pronunciations.json and category_terms.txt.gz; the phonological matrix takes a while for big vocabs:
 
     python create_lexical_data.py --domain instruments --words instruments.txt --label "a musical instrument"
     python create_lexical_data.py --domain instruments --wordnet musical_instrument.n.01 --label "a musical instrument"
@@ -35,7 +35,7 @@ import pandas as pd
 
 from forager.embeddings import MODELS, embed_words
 from forager.lexicon import (DEFAULT_DATA_DIR, MANIFEST, domain_dir, read_frequencies, read_manifest,
-                             vocab_fingerprint, write_manifest)
+                             vocab_fingerprint, write_manifest, write_phonological)
 
 
 def embeddings_file_name(model, template=None):
@@ -110,8 +110,8 @@ def wordnet_branch(synset_name):
 def write_phonology(labels, folder):
     '''
         Write pronunciations.json (first CMUdict pronunciation of each word) and
-        phonological_matrix.csv (normalised edit distance of the pronunciations, rounded to 3
-        decimals like the shipped matrices).
+        phonological_matrix.npz (normalised edit distance of the pronunciations, rounded to 3
+        decimals like the shipped matrices; see forager.lexicon.write_phonological).
     '''
     from tqdm import tqdm
     from forager.cues import phonology_funcs
@@ -123,7 +123,7 @@ def write_phonology(labels, folder):
     ordered = [prons[w] for w in labels]
     sim = np.array([phonology_funcs.similarity_row(p, ordered) for p in tqdm(ordered)])
     np.fill_diagonal(sim, 1.0)
-    pd.DataFrame(sim).to_csv(os.path.join(folder, 'phonological_matrix.csv'), header=False, index=False)
+    write_phonological(sim, os.path.join(folder, 'phonological_matrix.npz'))
 
 
 def create_domain(domain, words, embeddings='gte', model=None, template=None, data_dir=DEFAULT_DATA_DIR,
@@ -143,14 +143,13 @@ def create_domain(domain, words, embeddings='gte', model=None, template=None, da
         print(f"Warning: the vocabulary has only {len(labels)} words. The foraging models compare each "
               f"response with every vocabulary word, so a small vocabulary makes their results less meaningful.")
     os.makedirs(folder, exist_ok=True)
-    pd.DataFrame(labels).to_csv(os.path.join(folder, 'vocab.csv'), index=False, header=['vocab'])
     get_frequencies(labels, folder)
     write_phonology(labels, folder)
     terms = sorted(set(labels) | branch)
     with gzip.GzipFile(os.path.join(folder, 'category_terms.txt.gz'), 'wb', mtime=0) as f:
         f.write(('\n'.join(terms) + '\n').encode('utf-8'))
-    manifest = {'domain': domain, 'vocab_version': datetime.date.today().isoformat(), 'vocab': 'vocab.csv',
-                'frequencies': 'frequencies.csv', 'phonological_matrix': 'phonological_matrix.csv',
+    manifest = {'domain': domain, 'vocab_version': datetime.date.today().isoformat(),
+                'frequencies': 'frequencies.csv', 'phonological_matrix': 'phonological_matrix.npz',
                 'pronunciations': 'pronunciations.json', 'vocab_fingerprint': vocab_fingerprint(labels),
                 'embeddings': {}}
     if label:
@@ -163,7 +162,7 @@ def create_domain(domain, words, embeddings='gte', model=None, template=None, da
     else:
         print("No --label given: vocabulary expansion (run_foraging.py --vocab expand) needs it to check new words.")
     write_manifest(manifest, domain, data_dir)
-    print(f"Saved vocab.csv, frequencies.csv, phonological_matrix.csv, pronunciations.json and "
+    print(f"Saved frequencies.csv, phonological_matrix.npz, pronunciations.json and "
           f"category_terms.txt.gz for {len(labels)} words in {folder}")
     return add_embeddings(domain, embeddings, model, template, data_dir=data_dir, device=device)
 

@@ -7,7 +7,7 @@ import difflib
 import unicodedata
 from collections import defaultdict
 from wordfreq import zipf_frequency
-from forager.lexicon import data_path
+from forager.lexicon import read_vocab, vocab_fixes
 
 
 # ===== BEGIN shared input cleaning: keep byte-identical in forager and forager-web utils.py =====
@@ -109,6 +109,8 @@ class VocabMatcher:
     '''
         Matches normalised entries to a vocabulary, trying in order:
             exact    the entry is a vocabulary word
+            fixed    only with fixes: the entry is a word removed from the vocabulary as an error,
+                     replaced by the word given for it ("kuala" -> "koala")
             spacing  the entry differs only in spaces, hyphens or apostrophes ("polarbear", "dik-dik")
             plural   the entry is a regular plural of a vocabulary word ("cats", "polar bears")
             typo     the closest word by Damerau-Levenshtein distance, within 1 edit for entries of
@@ -127,9 +129,13 @@ class VocabMatcher:
         known_words (optional): {match key: set of synonym-group ids} of known words, e.g. from a
         dictionary and a list of category members; keys are _match_key of the normalised word.
         None (the default) leaves typo matching as described above.
+
+        fixes (optional): {removed word: vocabulary word}, e.g. from a vocabulary version's list of
+        removed words (forager.lexicon.vocab_fixes). Replacements that are not in the vocabulary
+        are ignored.
     '''
 
-    def __init__(self, words, frequencies=None, english_guard=True, min_zipf=3.0, known_words=None):
+    def __init__(self, words, frequencies=None, english_guard=True, min_zipf=3.0, known_words=None, fixes=None):
         words = list(words)
         frequencies = list(frequencies) if frequencies is not None else [0] * len(words)
         # 'UNK' (the mean vector used for OOV items) is not something a participant says
@@ -147,6 +153,7 @@ class VocabMatcher:
         self.english_guard = english_guard
         self.min_zipf = min_zipf
         self.known_words = known_words
+        self.fixes = {_match_key(k): v for k, v in (fixes or {}).items() if v in self.words}
         self._cache = {}
         self._candidates = {}
 
@@ -175,6 +182,8 @@ class VocabMatcher:
         if entry in self.words:
             return entry, 'exact'
         key = _match_key(entry)
+        if key in self.fixes:
+            return self.fixes[key], 'fixed'
         if key in self.by_key:
             return self.by_key[key], 'spacing'
         for form in _singular_forms(entry):
@@ -260,7 +269,7 @@ def clean_fluency_data(df, matcher, oov_choice='exclude', remove_repeats=False, 
             report (DataFrame): one row per row of df, with df's index and columns plus 'cleaned'
                 (normalised entry), 'replacement', 'evaluation' (FOUND, REPLACE, EXCLUDE, UNK or
                 TRUNCATE), 'reason' (empty, short, repeat, oov, ambiguous, after_oov or ''),
-                'match' (exact, spacing, plural, typo, variant, user or ''), 'candidates' (the equally
+                'match' (exact, fixed, spacing, plural, typo, variant, user or ''), 'candidates' (the equally
                 close words of an ambiguous entry) and 'repeat' (True for every consecutive
                 repeat, kept or removed).
             counts (dict): number of rows per outcome, for messages (see cleaning_summary).
@@ -363,7 +372,7 @@ def clean_fluency_data(df, matcher, oov_choice='exclude', remove_repeats=False, 
         'repeats_removed': sum(repeat) if remove_repeats else 0,
         'found': count(evaluation, 'FOUND'),
         'replaced': len(replaced),
-        'replaced_by': {m: count(replaced, m) for m in ('spacing', 'plural', 'typo', 'variant', 'user')},
+        'replaced_by': {m: count(replaced, m) for m in ('fixed', 'spacing', 'plural', 'typo', 'variant', 'user')},
         'oov': sum(1 for r in reason if r in ('oov', 'ambiguous')),
         'ambiguous': count(reason, 'ambiguous'),
         'oov_words': len({cleaned[i] for i in range(n) if reason[i] in ('oov', 'ambiguous')}),
@@ -386,7 +395,7 @@ def cleaning_summary(counts, oov_choice):
     if counts['replaced']:
         by = counts['replaced_by']
         parts = [label.format(by[key]) for key, label in (
-            ('spacing', "{} for spacing or hyphens"), ('plural', "{} plural(s)"),
+            ('fixed', "{} known misspelling(s) or incomplete name(s)"), ('spacing', "{} for spacing or hyphens"), ('plural', "{} plural(s)"),
             ('typo', "{} likely typo(s)"), ('variant', "{} spelling variant(s)"),
             ('user', "{} from your corrections")) if by.get(key)]
         lines.append("We found reasonable replacements for {} item(s) in your data ({}).".format(
@@ -481,8 +490,8 @@ def _apply_review(report, counts, review_result, fixes):
     counts['added'] = n_added
 
 
-def _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeats, corrections,
-             vocab=None, known_words=None, review=None):
+def _prepare(path, vocab, time_type, time_units, oov_choice, remove_repeats, corrections,
+             known_words=None, review=None, version_fixes=None):
     ### LOAD BEHAVIORAL DATA ###
     df = pd.read_csv(path, header=0, engine='python', sep=None, encoding='utf-8-sig')
     col_map = _detect_columns(df)
@@ -500,11 +509,7 @@ def _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeat
     # cumulative times are computed before cleaning, so the times of removed rows still count
     times = cumulative_times(df, time_type, time_units) if 'time' in col_map else None
 
-    # load labels
-    if vocab is None:
-        labels = pd.read_csv(labels_path, names=['word', 'logct'], header=None)
-        vocab = (labels['word'].values, labels['logct'].values)
-    matcher = VocabMatcher(vocab[0], vocab[1], known_words=known_words)
+    matcher = VocabMatcher(vocab[0], vocab[1], known_words=known_words, fixes=version_fixes)
     if isinstance(corrections, str):
         corrections = load_corrections(corrections)
     fixes = {normalize_entry(k): normalize_entry(v) for k, v in (corrections or {}).items() if normalize_entry(k)}
@@ -516,7 +521,8 @@ def _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeat
         unmatched = sorted({fixes.get(c, c) for c, r in zip(report['cleaned'], report['reason']) if r == 'oov'})
         review_result = review(unmatched)
         if review_result.added:
-            matcher = VocabMatcher(review_result.vocab[0], review_result.vocab[1], known_words=known_words)
+            matcher = VocabMatcher(review_result.vocab[0], review_result.vocab[1], known_words=known_words,
+                                   fixes=version_fixes)
             clean_df, report, counts = clean_fluency_data(df, matcher, 'exclude', remove_repeats, corrections)
     if counts['oov'] > 0:
         if oov_choice is None:
@@ -545,7 +551,7 @@ def _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeat
 # accepted delimiters include commas, tabs, semicolons, pipes, and spaces
 # columns are detected by header name (case-insensitive): SID, entry, timepoint (optional), time (optional)
 def prepareData(path, domain, time_type='cumulative', time_units='s', oov_choice=None, remove_repeats=False, corrections=None,
-                vocab=None, known_words=None, review=None):
+                vocab=None, known_words=None, review=None, vocab_version=None, data_dir=None):
     '''
         Load a fluency file, clean it with clean_fluency_data and build the fluency lists.
 
@@ -558,6 +564,10 @@ def prepareData(path, domain, time_type='cumulative', time_units='s', oov_choice
             corrections (str or dict): path to a corrections file (see load_corrections) or a dict.
             vocab (tuple): optional (words, log frequencies) to match against instead of the
                 domain's base vocabulary (e.g. with vocabulary additions).
+            vocab_version (str): version of the base vocabulary (see forager.lexicon). Default: the
+                domain's default version. Its words removed as errors are replaced by the word
+                given for them (match "fixed"); vocab, if given, must extend this version.
+            data_dir (str): the lexical data folder (default: data/lexical_data).
             known_words (dict): optional, for VocabMatcher: known words are not typo-corrected.
             review (callable): optional; called with the unmatched entries (normalised, after
                 corrections) before the OOV choice. Returns a forager.additions.ReviewResult: the
@@ -566,15 +576,18 @@ def prepareData(path, domain, time_type='cumulative', time_units='s', oov_choice
         Returns:
             data (list), report (DataFrame, the evaluation results) and clean_df (DataFrame, the processed data).
     '''
-    labels_path = data_path(domain, 'frequencies')
-    return _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeats, corrections,
-                    vocab, known_words, review)
+    lexical = {} if data_dir is None else {'data_dir': data_dir}
+    if vocab is None:
+        vocab = read_vocab(domain, vocab_version, **lexical)[:2]
+    return _prepare(path, vocab, time_type, time_units, oov_choice, remove_repeats, corrections,
+                    known_words, review, vocab_fixes(domain, vocab_version, **lexical))
 
 
-def prepareData_colab(path, time_type='cumulative', time_units='s', oov_choice=None, remove_repeats=False, corrections=None):
-    '''Same as prepareData, for the Colab notebook, which uses the animals data.'''
-    labels_path = data_path('animals', 'frequencies')
-    return _prepare(path, labels_path, time_type, time_units, oov_choice, remove_repeats, corrections)
+def prepareData_colab(path, time_type='cumulative', time_units='s', oov_choice=None, remove_repeats=False, corrections=None,
+                      known_words=None):
+    '''Same as prepareData, for the Colab notebook, which uses the animals data and its base vocabulary.'''
+    return _prepare(path, read_vocab('animals')[:2], time_type, time_units, oov_choice, remove_repeats, corrections,
+                    known_words, version_fixes=vocab_fixes('animals'))
 
 
 _ALIASES = {

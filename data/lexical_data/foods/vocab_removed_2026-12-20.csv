@@ -1,0 +1,12 @@
+word,reason,replacement
+intestine,body part,
+sod,not a food name,
+dolphin,animal not eaten as food,
+monkey,animal not eaten as food,
+all foods,not a food name,
+chinese,incomplete name (chinese food is in the vocabulary),chinese food
+caesar,incomplete name (caesar salad is in the vocabulary),caesar salad
+monterey,incomplete name (monterey jack),
+roots,not a food name,
+hibachi,"cooking style, not a food",
+meatloaf,other spelling of meat loaf,

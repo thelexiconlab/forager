@@ -47,6 +47,19 @@ def test_matcher_steps():
     assert m.match('qwxzy') == (None, None)
 
 
+def test_matcher_fixes_replace_removed_errors():
+    m = VocabMatcher(VOCAB, FREQS, fixes={'dear': 'goat', 'kat': 'cat', 'yeti': 'bigfoot'})
+    assert m.match('dear') == ('goat', 'fixed')        # a common English word, so no typo match without the fix
+    assert m.match('kat') == ('cat', 'fixed')
+    assert m.match('yeti') == (None, None)             # replacement not in the vocabulary: ignored
+    assert m.match('cat') == ('cat', 'exact')
+    assert VocabMatcher(VOCAB, FREQS).match('dear') == (None, None)
+    df = make_df([(1, 'dear'), (1, 'cat')])
+    _, report, counts = clean_fluency_data(df, m, 'exclude')
+    assert report['match'].tolist() == ['fixed', 'exact'] and report['evaluation'].tolist() == ['REPLACE', 'FOUND']
+    assert '1 known misspelling(s) or incomplete name(s)' in ' '.join(cleaning_summary(counts, 'exclude'))
+
+
 def test_matcher_does_not_turn_common_english_words_into_vocab_words():
     m = VocabMatcher(VOCAB, FREQS)
     assert m.match('then') == (None, None)   # edit distance 1 from "hen"
@@ -127,7 +140,7 @@ def test_multiword_capitals_spaces_and_punctuation():
     assert report['match'].tolist() == ['exact', 'exact', 'spacing', 'exact', 'typo']
     assert report['entry'].tolist()[1] == ' Polar Bear '   # the report keeps the original entry
     assert report['cleaned'].tolist()[1] == 'polar bear'
-    assert counts['replaced_by'] == {'spacing': 1, 'plural': 0, 'typo': 1, 'variant': 0, 'user': 0}
+    assert counts['replaced_by'] == {'fixed': 0, 'spacing': 1, 'plural': 0, 'typo': 1, 'variant': 0, 'user': 0}
 
 
 def test_empty_rows_and_one_letter_entries_are_marked_on_the_right_rows():

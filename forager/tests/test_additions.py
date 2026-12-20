@@ -14,7 +14,8 @@ from forager import additions as additions_module
 from forager.additions import AdditionsStore, VocabSession, additions_dir, data_home
 from forager.category import CategoryChecker, category_terms, known_words, likely_nonword
 from forager.cues import phonology_funcs
-from forager.lexicon import load_lexicon, read_pronunciations, vocab_fingerprint, write_manifest
+from forager.lexicon import (data_path, load_lexicon, read_phonological, read_pronunciations, vocab_fingerprint,
+                             write_manifest)
 
 repo_root = os.path.join(os.path.dirname(__file__), '../..')
 lexical_dir = os.path.join(repo_root, 'data', 'lexical_data')
@@ -109,6 +110,84 @@ def test_new_base_vocabulary_starts_empty(toy):
     assert os.path.exists(os.path.join(store.path, 'words.csv'))   # the old set is kept
 
 
+def add_toy_version(data_dir, removed=('dog',)):
+    pd.DataFrame({'word': list(removed), 'reason': 'test'}).to_csv(os.path.join(data_dir, 'toy', 'removed.csv'), index=False)
+    manifest = json.load(open(os.path.join(data_dir, 'toy', 'lexicon.json')))
+    manifest['vocab_versions'] = {'v2': {'removed': 'removed.csv'}}
+    manifest['default_vocab_version'] = 'v2'
+    write_manifest(manifest, 'toy', data_dir)
+
+
+def test_each_vocabulary_version_has_its_own_additions(toy):
+    old = AdditionsStore('toy', 'gte', toy)
+    old.save(old.build(['quokka'], old.load(), embed=fake_embed))
+    add_toy_version(toy)
+    store = AdditionsStore('toy', 'gte', toy)
+    assert store.vocab_version == 'v2' and store.base_labels == ['cat', 'polar bear', 'zebra']
+    assert store.path != old.path and len(store.load()) == 0
+    assert store.meta()['base_vocab_version'] == 'v2'
+    built = store.build(['quokka'], store.load(), embed=fake_embed)
+    assert built.phonological.shape == (1, 4)
+    # phonological rows against the version's words match the base matrix of the full files
+    full = load_lexicon('toy', 'gte', toy, vocab_version='test', additions=old.load())
+    assert np.allclose(built.phonological[0, :3], full.phonological_matrix[4, [0, 2, 3]])
+    # load_lexicon with the version and its additions lines up words and rows
+    store.save(built)
+    lexicon = load_lexicon('toy', 'gte', toy, additions=store.load())
+    assert lexicon.labels == ['cat', 'polar bear', 'zebra', 'quokka']
+    assert AdditionsStore('toy', 'gte', toy, vocab_version='test').path == old.path
+
+
+def test_session_uses_the_version_vocabulary(toy):
+    add_toy_version(toy)
+    session = VocabSession('toy', 'gte', 'base', toy, checker=CategoryChecker('toy', toy, nli=fake_nli({})))
+    words, freqs = session.vocab()
+    assert words == ['cat', 'polar bear', 'zebra'] and np.array_equal(freqs, [4.0, 2.5, 3.0])
+    assert session.sources() == ['base'] * 3
+    old = VocabSession('toy', 'gte', 'base', toy, checker=CategoryChecker('toy', toy, nli=fake_nli({})),
+                       vocab_version='test')
+    assert old.vocab()[0] == ['cat', 'dog', 'polar bear', 'zebra']
+
+
+def test_session_never_adds_back_a_removed_word(toy):
+    add_toy_version(toy)
+    checker = CategoryChecker('toy', toy, nli=fake_nli({'okapi': 0.9}))
+    session = VocabSession('toy', 'gte', 'expand', toy, checker=checker, embed=fake_embed)
+    result = session.review(['dog', 'okapi'])     # dog is in the category lists, but v2 removed it
+    assert result.added == ['okapi']
+    assert result.reasons == {'dog': 'intrusion'}
+    assert 'dog' not in session.additions.words
+
+
+def test_removed_words_and_fixes_of_the_shipped_versions():
+    from forager.lexicon import removed_words, vocab_fixes
+    data_dir = os.path.join(repo_root, 'data', 'lexical_data')
+    fixes = vocab_fixes('animals', data_dir=data_dir)
+    assert fixes['kuala'] == 'koala' and fixes['dear'] == 'deer'
+    assert vocab_fixes('animals', '2026-10-23', data_dir) == {}
+    assert len(removed_words('animals', '2026-10-23', data_dir)) == 0
+    for domain in ('animals', 'foods', 'occupations'):
+        removed = removed_words(domain, data_dir=data_dir)
+        labels = load_lexicon(domain, 'gte', data_dir).labels
+        assert not set(removed['word']) & set(labels)
+        assert all(r in labels for r in removed['replacement'] if r)
+        assert (removed['reason'] != '').all()
+
+
+def test_prepareData_matches_against_the_vocabulary_version(tmp_path, monkeypatch):
+    '''Shipped animals data: 2026-12-20 removes kuala (a misspelling of koala) and bushbaby (bush baby).'''
+    from forager.utils import prepareData
+    monkeypatch.chdir(repo_root)
+    data = tmp_path / 'fluency.csv'
+    pd.DataFrame({'SID': [1] * 3, 'entry': ['kuala', 'bushbaby', 'dog']}).to_csv(data, index=False)
+    monkeypatch.setattr('builtins.input', lambda *a: 'e')
+    lists, report, _ = prepareData(str(data), 'animals', oov_choice='e')
+    assert lists[0][1] == ['koala', 'bush baby', 'dog']
+    assert report['match'].tolist()[:2] == ['fixed', 'spacing']
+    lists, report, _ = prepareData(str(data), 'animals', oov_choice='e', vocab_version='2026-10-23')
+    assert lists[0][1] == ['kuala', 'bushbaby', 'dog']
+
+
 def test_phonological_rows_grow_and_match_a_fresh_build(toy):
     store = AdditionsStore('toy', 'gte', toy)
     step = store.build(['quokka'], store.load(), embed=fake_embed)
@@ -170,14 +249,14 @@ def test_extend_rounds_new_rows_like_the_base(toy):
 @pytest.mark.parametrize('domain', ['animals', 'foods', 'occupations'])
 def test_pronunciations_reproduce_the_shipped_phonological_rows(domain):
     '''Rows recomputed from pronunciations.json equal the shipped matrix (to its 3 decimals).'''
-    path = os.path.join(lexical_dir, domain, 'USE_phonological_matrix.csv')
+    path = data_path(domain, 'phonological_matrix', lexical_dir)
     if not os.path.exists(path) or os.path.getsize(path) < 1000:
         pytest.skip("shipped matrix not available (git lfs pull)")
     prons = read_pronunciations(domain, lexical_dir)
     labels = list(prons)
     ordered = [prons[w] for w in labels]
-    rows = np.random.default_rng(0).choice(200, size=3, replace=False)   # early rows: quick to read
-    shipped = np.loadtxt(path, delimiter=',', skiprows=0, max_rows=int(rows.max()) + 1)
+    rows = np.random.default_rng(0).choice(len(labels), size=3, replace=False)
+    shipped = read_phonological(path)
     for r in rows:
         assert np.array_equal(phonology_funcs.similarity_row(ordered[r], ordered)[np.arange(len(labels)) != r],
                               shipped[r][np.arange(len(labels)) != r])
@@ -283,13 +362,31 @@ def test_prepareData_with_a_session_marks_added_rows(toy, tmp_path, monkeypatch)
     pd.DataFrame({'SID': [1] * 5, 'entry': ['cat', 'Quokka', 'okapi', 'candle', 'dog']}).to_csv(data, index=False)
     checker = CategoryChecker('toy', toy, nli=fake_nli({'okapi': 0.9}))
     session = VocabSession('toy', 'gte', 'expand', toy, checker=checker, embed=fake_embed)
-    monkeypatch.setattr('forager.utils.data_path', lambda domain, role: os.path.join(toy, 'toy', 'frequencies.csv'))
     monkeypatch.setattr('builtins.input', lambda *a: 'e')
     lists, report, clean = prepareData(str(data), 'toy', vocab=session.vocab(), known_words=known_words('toy', toy),
-                                       review=session.review)
+                                       review=session.review, data_dir=toy)
     assert report['evaluation'].tolist() == ['FOUND', 'ADDED', 'ADDED', 'EXCLUDE', 'FOUND']
     assert report['reason'].tolist()[1:4] == ['added', 'added', 'not_recognised']
     assert lists[0][1] == ['cat', 'quokka', 'okapi', 'dog']
+
+
+def test_version_fixes_still_apply_after_words_are_added(toy, tmp_path, monkeypatch):
+    '''The matcher rebuilt after the review keeps the vocabulary version's fixes.'''
+    from forager.utils import prepareData
+    pd.DataFrame({'word': ['dog'], 'reason': ['test'], 'replacement': ['zebra']}).to_csv(
+        os.path.join(toy, 'toy', 'removed.csv'), index=False)
+    manifest = json.load(open(os.path.join(toy, 'toy', 'lexicon.json')))
+    manifest['vocab_versions'] = {'v2': {'removed': 'removed.csv'}}
+    manifest['default_vocab_version'] = 'v2'
+    write_manifest(manifest, 'toy', toy)
+    data = tmp_path / 'fluency.csv'
+    pd.DataFrame({'SID': [1] * 3, 'entry': ['cat', 'okapi', 'dog']}).to_csv(data, index=False)
+    session = VocabSession('toy', 'gte', 'expand', toy, checker=CategoryChecker('toy', toy, nli=fake_nli({'okapi': 0.9})),
+                           embed=fake_embed)
+    lists, report, _ = prepareData(str(data), 'toy', oov_choice='e', vocab=session.vocab(), review=session.review,
+                                   vocab_version=session.store.vocab_version, data_dir=toy)
+    assert report['evaluation'].tolist() == ['FOUND', 'ADDED', 'REPLACE']
+    assert lists[0][1] == ['cat', 'okapi', 'zebra']
 
 
 # ---------------------------------------------------------------- manage_vocab.py

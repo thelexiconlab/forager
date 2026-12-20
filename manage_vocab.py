@@ -18,7 +18,7 @@ import sys
 
 from forager.additions import AdditionsStore, can_embed, data_home
 from forager.category import CategoryChecker
-from forager.lexicon import DEFAULT_DATA_DIR
+from forager.lexicon import DEFAULT_DATA_DIR, vocab_fixes
 from forager.utils import VocabMatcher, normalize_entry
 
 
@@ -36,18 +36,20 @@ def main(argv=None):
     parser.add_argument('--domain', required=True, help='domain, e.g. animals')
     parser.add_argument('--embeddings', default='gte', help="embeddings name in lexicon.json (default: gte)")
     parser.add_argument('--data_dir', default=DEFAULT_DATA_DIR, help='lexical data folder (default: data/lexical_data)')
+    parser.add_argument('--vocab_version', default=None,
+                        help="version of the shipped vocabulary the additions extend (default: the domain's default)")
     parser.add_argument('--force', action='store_true', help='add words even if the category check does not accept them')
     args = parser.parse_intermixed_args(argv)
 
     try:
-        store = AdditionsStore(args.domain, args.embeddings, args.data_dir)
+        store = AdditionsStore(args.domain, args.embeddings, args.data_dir, vocab_version=args.vocab_version)
     except (FileNotFoundError, ValueError) as e:
         parser.error(str(e))
     with store.locked():
         current = store.load()
 
     if args.command == 'list':
-        print(f"Added words for '{args.domain}' ({args.embeddings}), in {store.path}:")
+        print(f"Added words for '{args.domain}' ({args.embeddings}, vocabulary {store.vocab_version}), in {store.path}:")
         _print_table(current.table)
 
     elif args.command == 'export':
@@ -78,14 +80,14 @@ def main(argv=None):
         if not ok:
             sys.exit(f"Cannot add words: {reason}.")
         labels = store.base_labels + current.words
-        matcher = VocabMatcher(labels)
+        matcher = VocabMatcher(labels, fixes=vocab_fixes(args.domain, store.vocab_version, args.data_dir))
         words, skipped = [], []
         for raw in args.words:
             word = normalize_entry(raw)
             match, how = matcher.match(word)
             if len(word) <= 1:
                 skipped.append(f"{raw!r} (too short)")
-            elif match is not None and how in ('exact', 'spacing', 'plural'):
+            elif match is not None and how in ('exact', 'fixed', 'spacing', 'plural'):
                 skipped.append(f"{raw!r} (already in the vocabulary as '{match}')")
             else:
                 words.append(word)
