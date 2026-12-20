@@ -8,16 +8,25 @@ phonological matrix are not touched:
     python create_lexical_data.py --domain animals --embeddings gte
     python create_lexical_data.py --domain animals --embeddings gte --template "an animal: {}" --name gte_template
 
-For a new domain, give a word list (one word per line). This also writes vocab.csv,
-frequencies.csv and phonological_matrix.csv; the phonological matrix takes a while for big vocabs:
+For a new domain, give a word list (one word per line), a WordNet branch, or both, and the
+category as a phrase for the category check ("This is <label>.", see forager/category.py). This
+also writes vocab.csv, frequencies.csv, phonological_matrix.csv, pronunciations.json and
+category_terms.txt.gz; the phonological matrix takes a while for big vocabs:
 
-    python create_lexical_data.py --domain instruments --embeddings gte --words instruments.txt
+    python create_lexical_data.py --domain instruments --words instruments.txt --label "a musical instrument"
+    python create_lexical_data.py --domain instruments --wordnet musical_instrument.n.01 --label "a musical instrument"
+
+--wordnet takes a WordNet synset name (nltk's WordNet 3.0, downloaded on first use); its words and
+those of every synset below it are added to the vocabulary and to the known category members.
+Review the vocabulary before using it: WordNet branches contain rare and odd entries.
 
 GTE needs sentence-transformers and PyTorch (pip install 'forager[gte]', Python 3.9 or newer);
 USE needs tensorflow and tensorflow-hub (pip install 'forager[use]').
 '''
 import argparse
 import datetime
+import gzip
+import json
 import os
 import re
 
@@ -77,24 +86,85 @@ def add_embeddings(domain, embeddings='gte', model=None, template=None, name=Non
     return vectors
 
 
-def create_domain(domain, words, embeddings='gte', model=None, template=None, data_dir=DEFAULT_DATA_DIR,
-                  device=None):
-    '''Create the lexical data of a new domain from a word list.'''
-    from forager.frequency import get_frequencies
+def wordnet_branch(synset_name):
+    '''Words of a WordNet synset and of every synset below it (nltk WordNet 3.0), normalised.'''
+    import nltk
+    from forager.utils import normalize_entry
+    try:
+        from nltk.corpus import wordnet as wn
+        root = wn.synset(synset_name)
+    except LookupError:
+        nltk.download('wordnet')
+        from nltk.corpus import wordnet as wn
+        root = wn.synset(synset_name)
+    print(f"WordNet {synset_name}: {root.definition()}")
+    words = set()
+    for synset in [root] + list(root.closure(lambda s: s.hyponyms() + s.instance_hyponyms())):
+        for lemma in synset.lemma_names():
+            word = normalize_entry(lemma.replace('_', ' '))
+            if len(word) > 1 and lemma == lemma.lower():   # skip proper names and Latin genus names
+                words.add(word)
+    return words
+
+
+def write_phonology(labels, folder):
+    '''
+        Write pronunciations.json (first CMUdict pronunciation of each word) and
+        phonological_matrix.csv (normalised edit distance of the pronunciations, rounded to 3
+        decimals like the shipped matrices).
+    '''
+    from tqdm import tqdm
     from forager.cues import phonology_funcs
+    prons = {w: phonology_funcs.first_pronunciation(w) for w in labels}
+    prons = {w: p if p is not None else list(re.sub('[^a-z]', '', w)) for w, p in prons.items()}
+    with open(os.path.join(folder, 'pronunciations.json'), 'w', encoding='utf-8') as f:
+        json.dump(prons, f, separators=(',', ':'))
+        f.write('\n')
+    ordered = [prons[w] for w in labels]
+    sim = np.array([phonology_funcs.similarity_row(p, ordered) for p in tqdm(ordered)])
+    np.fill_diagonal(sim, 1.0)
+    pd.DataFrame(sim).to_csv(os.path.join(folder, 'phonological_matrix.csv'), header=False, index=False)
+
+
+def create_domain(domain, words, embeddings='gte', model=None, template=None, data_dir=DEFAULT_DATA_DIR,
+                  device=None, label=None, wordnet=None):
+    '''Create the lexical data of a new domain from a word list and/or a WordNet branch.'''
+    from forager.frequency import get_frequencies
+    from forager.utils import normalize_entry
 
     folder = domain_dir(domain, data_dir)
     if os.path.exists(os.path.join(folder, MANIFEST)):
         raise SystemExit(f"'{domain}' already has lexical data in {folder}; to add embeddings, leave out --words.")
+    branch = wordnet_branch(wordnet) if wordnet else set()
+    labels = sorted({normalize_entry(w) for w in words if len(normalize_entry(w)) > 1} | branch)
+    if not labels:
+        raise SystemExit("No words: give --words and/or --wordnet.")
+    if len(labels) < 100:
+        print(f"Warning: the vocabulary has only {len(labels)} words. The foraging models compare each "
+              f"response with every vocabulary word, so a small vocabulary makes their results less meaningful.")
     os.makedirs(folder, exist_ok=True)
-    labels = sorted(set(w.strip().lower() for w in words if w.strip()))
     pd.DataFrame(labels).to_csv(os.path.join(folder, 'vocab.csv'), index=False, header=['vocab'])
     get_frequencies(labels, folder)
-    phonology_funcs.create_phonological_matrix(labels, folder)
-    write_manifest({'domain': domain, 'vocab_version': datetime.date.today().isoformat(), 'vocab': 'vocab.csv',
-                    'frequencies': 'frequencies.csv', 'phonological_matrix': 'phonological_matrix.csv',
-                    'vocab_fingerprint': vocab_fingerprint(labels), 'embeddings': {}}, domain, data_dir)
-    print(f"Saved vocab.csv, frequencies.csv and phonological_matrix.csv for {len(labels)} words in {folder}")
+    write_phonology(labels, folder)
+    terms = sorted(set(labels) | branch)
+    with gzip.GzipFile(os.path.join(folder, 'category_terms.txt.gz'), 'wb', mtime=0) as f:
+        f.write(('\n'.join(terms) + '\n').encode('utf-8'))
+    manifest = {'domain': domain, 'vocab_version': datetime.date.today().isoformat(), 'vocab': 'vocab.csv',
+                'frequencies': 'frequencies.csv', 'phonological_matrix': 'phonological_matrix.csv',
+                'pronunciations': 'pronunciations.json', 'vocab_fingerprint': vocab_fingerprint(labels),
+                'embeddings': {}}
+    if label:
+        sources = ['word list'] if words else []
+        if wordnet:
+            sources.append(f'WordNet 3.0 (nltk), {wordnet} and its hyponyms')
+        manifest['category'] = {'label': label, 'terms': 'category_terms.txt.gz', 'terms_sources': sources,
+                                'nli_model': 'MoritzLaurer/deberta-v3-large-zeroshot-v2.0',
+                                'nli_template': 'This is {}.', 'nli_threshold': 0.2}
+    else:
+        print("No --label given: vocabulary expansion (run_foraging.py --vocab expand) needs it to check new words.")
+    write_manifest(manifest, domain, data_dir)
+    print(f"Saved vocab.csv, frequencies.csv, phonological_matrix.csv, pronunciations.json and "
+          f"category_terms.txt.gz for {len(labels)} words in {folder}")
     return add_embeddings(domain, embeddings, model, template, data_dir=data_dir, device=device)
 
 
@@ -106,15 +176,20 @@ if __name__ == '__main__':
     parser.add_argument('--template', default=None, help="text around each word, with {} for the word, e.g. 'an animal: {}'")
     parser.add_argument('--name', default=None, help='name of the embeddings in lexicon.json (default: the --embeddings value)')
     parser.add_argument('--words', default=None, help='for a new domain: a file with one word per line')
+    parser.add_argument('--wordnet', default=None, help='for a new domain: a WordNet synset whose branch is added, e.g. musical_instrument.n.01')
+    parser.add_argument('--label', default=None, help='for a new domain: the category as a phrase, e.g. "a musical instrument"')
     parser.add_argument('--data_dir', default=DEFAULT_DATA_DIR, help='lexical data folder (default: data/lexical_data)')
     parser.add_argument('--device', default=None, help="device for gte, e.g. 'cpu' or 'cuda'")
     parser.add_argument('--overwrite', action='store_true', help='replace embeddings of the same name')
     args = parser.parse_args()
 
-    if args.words:
-        with open(args.words, encoding='utf-8') as f:
-            create_domain(args.domain, f.read().splitlines(), args.embeddings, args.model, args.template,
-                          args.data_dir, args.device)
+    if args.words or args.wordnet:
+        words = []
+        if args.words:
+            with open(args.words, encoding='utf-8') as f:
+                words = f.read().splitlines()
+        create_domain(args.domain, words, args.embeddings, args.model, args.template, args.data_dir, args.device,
+                      args.label, args.wordnet)
     else:
         add_embeddings(args.domain, args.embeddings, args.model, args.template, args.name, args.data_dir,
                        args.overwrite, args.device)

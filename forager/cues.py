@@ -113,6 +113,15 @@ def create_semantic_matrix(embeddings, decimals=None):
         embeddings = read_embeddings(embeddings)
     return cosine_matrix(embeddings, decimals)
 
+@lru_cache(maxsize=None)
+def _arpabet():
+    '''The CMU pronouncing dictionary, loaded once (downloaded on first use).'''
+    try:
+        return nltk.corpus.cmudict.dict()
+    except LookupError:
+        nltk.download('cmudict')
+        return nltk.corpus.cmudict.dict()
+
 class phonology_funcs:
     '''
         Description: 
@@ -134,12 +143,7 @@ class phonology_funcs:
             Returns:
                 (1) phonemes (list, size: variable): list of phonemes in s 
         '''
-        try:
-            arpabet = nltk.corpus.cmudict.dict()
-        except LookupError:
-            nltk.download('cmudict')
-            arpabet = nltk.corpus.cmudict.dict()
-                
+        arpabet = _arpabet()
         s = s.lower()
         if s in arpabet:
             return arpabet[s]
@@ -162,6 +166,24 @@ class phonology_funcs:
                 (1) normalized_edit_distance (float): normalized edit distance between w1 and w2
         '''
         return round(1-nltk.edit_distance(w1,w2)/(max(len(w1), len(w2))),4)
+
+    def first_pronunciation(word):
+        '''
+            The first pronunciation of a word (list of ARPAbet phonemes), from its letters only
+            ("polar bear" is looked up as "polarbear"), as create_phonological_matrix uses it.
+            None if wordbreak finds none.
+        '''
+        phonemes = phonology_funcs.wordbreak(re.sub('[^a-zA-Z]+', '', str(word)))
+        return None if phonemes is None else list(phonemes[0])
+
+    def similarity_row(pronunciation, pronunciations):
+        '''
+            Phonological similarity of one pronunciation to each of a list of pronunciations,
+            rounded as in the shipped matrices (normalized_edit_distance rounds to 4 decimals and
+            compress_matrix then to 3). Returns a float array.
+        '''
+        row = [phonology_funcs.normalized_edit_distance(pronunciation, other) for other in pronunciations]
+        return np.round(np.array(row, dtype=float), 3)
 
     def update_wordbreak_labels(new_labels, path_for_lexical_data):
         wordbreak_labels_file = path_for_lexical_data + '/wordbreak_labels.pkl'

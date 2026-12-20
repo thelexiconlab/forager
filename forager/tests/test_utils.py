@@ -54,6 +54,34 @@ def test_matcher_does_not_turn_common_english_words_into_vocab_words():
     assert VocabMatcher(VOCAB, FREQS, english_guard=False).match('then') == ('hen', 'typo')
 
 
+KNOWN_VOCAB = ['penne', 'chives', 'pediatrician', 'plover', 'baked beans', 'canadian horse']
+# known words with synonym-group ids: "paediatrician" and "pediatrician" are variants of each other
+KNOWN = {'fennel': frozenset({1}), 'chive': frozenset({2}), 'chives': frozenset({2}), 'paediatrician': frozenset({3}),
+         'pediatrician': frozenset({3}), 'broadbeans': frozenset({4}), 'canadiangoose': frozenset()}
+
+
+def test_known_words_are_not_typo_corrected():
+    plain = VocabMatcher(KNOWN_VOCAB)
+    known = VocabMatcher(KNOWN_VOCAB, known_words=KNOWN)
+    for entry, wrong in [('fennel', 'penne'), ('broad beans', 'baked beans'), ('canadian goose', 'canadian horse')]:
+        assert plain.match(entry) == (wrong, 'typo')
+        assert known.match(entry) == (None, None)
+    assert known.match('fennels') == (None, None)            # known through its singular
+    assert known.match('slover') == ('plover', 'typo')        # not a known word: still a typo
+
+
+def test_known_words_keep_spelling_variants_and_plurals():
+    known = VocabMatcher(KNOWN_VOCAB, known_words=KNOWN)
+    assert known.match('paediatrician') == ('pediatrician', 'variant')
+    assert known.match('chive') == ('chives', 'variant')
+    df = make_df([[1, 'paediatrician'], [1, 'fennel'], [1, 'penne']])
+    _, report, counts = clean_fluency_data(df, known)
+    assert report['match'].tolist() == ['variant', '', 'exact']
+    assert report['reason'].tolist() == ['', 'oov', '']
+    assert counts['replaced_by']['variant'] == 1
+    assert '1 spelling variant(s)' in ' '.join(cleaning_summary(counts, 'exclude'))
+
+
 def test_matcher_edit_budget_depends_on_length():
     m = VocabMatcher(VOCAB, FREQS)
     assert m.match('dg') == (None, None)          # 2 characters: no typo matching
@@ -99,7 +127,7 @@ def test_multiword_capitals_spaces_and_punctuation():
     assert report['match'].tolist() == ['exact', 'exact', 'spacing', 'exact', 'typo']
     assert report['entry'].tolist()[1] == ' Polar Bear '   # the report keeps the original entry
     assert report['cleaned'].tolist()[1] == 'polar bear'
-    assert counts['replaced_by'] == {'spacing': 1, 'plural': 0, 'typo': 1, 'user': 0}
+    assert counts['replaced_by'] == {'spacing': 1, 'plural': 0, 'typo': 1, 'variant': 0, 'user': 0}
 
 
 def test_empty_rows_and_one_letter_entries_are_marked_on_the_right_rows():

@@ -4,6 +4,7 @@
   "vocab": "vocab.csv",
   "frequencies": "USE_frequencies.csv",
   "phonological_matrix": "USE_phonological_matrix.csv",
+  "pronunciations": "pronunciations.json",
   "vocab_fingerprint": "sha256:131c9c97064984dd",
   "embeddings": {
     "use": {
@@ -27,5 +28,16 @@
       "sentence_transformers": "6.3.0",
       "torch": "2.16.0+cpu"
     }
+  },
+  "category": {
+    "label": "an occupation",
+    "terms": "category_terms.txt.gz",
+    "terms_sources": [
+      "O*NET 31.1 Job Titles, U.S. Department of Labor/Employment and Training Administration (CC BY 4.0)",
+      "Open English WordNet 2026, hyponyms of worker and professional (CC BY 4.0)"
+    ],
+    "nli_model": "MoritzLaurer/deberta-v3-large-zeroshot-v2.0",
+    "nli_template": "This is {}.",
+    "nli_threshold": 0.2
   }
 }

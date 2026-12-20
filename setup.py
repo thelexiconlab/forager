@@ -23,7 +23,8 @@ setup(name='forager',
       packages=['forager'],
       include_package_data=True,
       install_requires=['numpy>=1.23.2','scipy>=1.9.2','pandas>=1.5','tqdm>=4.64','nltk>=3.8','wordfreq>=3.1'],
-      # only needed to embed new words (create_lexical_data.py); runs on shipped data need neither
+      # gte: embedding new words (create_lexical_data.py, vocabulary additions) and the category check model;
+      # use: embedding with USE. Runs on shipped data need neither
       extras_require={
             'gte': ['sentence-transformers>=3.0', 'torch'],
             'use': ['tensorflow', 'tensorflow-hub'],

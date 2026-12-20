@@ -5,7 +5,9 @@ from forager.foraging import forage, start_rng, DEFAULT_SEED
 from forager.switch import *
 from forager.cues import create_history_variables
 from forager.utils import prepareData, add_unk
-from forager.lexicon import load_lexicon, describe_lexicon, data_path
+from forager.lexicon import load_lexicon, describe_lexicon
+from forager.additions import VocabSession
+from forager.category import known_words
 from forager._version import __version__
 import pandas as pd
 import numpy as np
@@ -46,7 +48,8 @@ pei_prior_grid = [round(p, 1) for p in np.arange(0.1, 1.0, 0.1)]
 
 
 #Methods
-def retrieve_data(path, domain, time_type='cumulative', time_units='s', remove_repeats=False, corrections=None):
+def retrieve_data(path, domain, time_type='cumulative', time_units='s', remove_repeats=False, corrections=None, session=None,
+                  known_word_rule=True):
     """
     1. Verify that data path exists
 
@@ -56,14 +59,19 @@ def retrieve_data(path, domain, time_type='cumulative', time_units='s', remove_r
         raise Exception(ex_str)
     if corrections is not None and os.path.exists(corrections) == False:
         raise Exception("Provided path to corrections \"{path}\" does not exist. Please specify a proper path".format(path=corrections))
+    # the session gives the vocabulary (base, plus additions with --vocab expand) and reviews unmatched entries;
+    # with the known-word rule, entries that are real words are not typo-corrected into other vocab words
     data = prepareData(path, domain, time_type=time_type, time_units=time_units,
-                       remove_repeats=remove_repeats, corrections=corrections)
+                       remove_repeats=remove_repeats, corrections=corrections,
+                       vocab=session.vocab() if session else None, known_words=known_words(domain) if known_word_rule else None,
+                       review=session.review if session else None)
     return data
 
-def get_lexical_data(domain, embeddings='use'):
+def get_lexical_data(domain, embeddings='use', additions=None):
     '''
     Norms, semantic and phonological similarity matrices, frequencies and labels of a domain.
-    The semantic matrix is the cosine of the named embeddings (see forager.lexicon).
+    The semantic matrix is the cosine of the named embeddings (see forager.lexicon); additions
+    (forager.additions.Additions) are appended to the vocabulary.
     '''
     animalnormspath =  'data/norms/animals_snafu_scheme_vocab.csv'
     foodnormspath =  'data/norms/foods_snafu_scheme_vocab.csv'
@@ -71,7 +79,7 @@ def get_lexical_data(domain, embeddings='use'):
     animalnorms = pd.read_csv(animalnormspath, encoding="unicode-escape")
     foodnorms = pd.read_csv(foodnormspath, encoding="unicode-escape")
     norms = [animalnorms, foodnorms]
-    lexicon = load_lexicon(domain, embeddings)
+    lexicon = load_lexicon(domain, embeddings, additions=additions)
 
     return norms, lexicon.semantic_matrix, lexicon.phonological_matrix, lexicon.frequencies, lexicon.labels
 
@@ -405,7 +413,7 @@ def _process_subject(item, labels, similarity_matrix, frequency_list, phon_matri
 
 
 def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False, n_workers=None, switch_params=None,
-                 seed=DEFAULT_SEED, embeddings='use'):
+                 seed=DEFAULT_SEED, embeddings='use', additions=None):
     """Single-pass pipeline that computes lexical, switch, and model results.
 
     Loads lexical data once and processes subjects in parallel using
@@ -423,13 +431,14 @@ def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False
         seed: base seed for the start values of the model fits. Each subject's generator is
             seeded from it and the subject ID, so results don't depend on --parallel.
         embeddings: name of the embeddings for the semantic similarities ('use' or 'gte').
+        additions: vocabulary additions (forager.additions.Additions) to append, or None.
 
     Returns:
         tuple: (lexical_results, switch_results, model_results) as DataFrames.
             switch_results and model_results are None when their corresponding
             type argument is None.
     """
-    norms, similarity_matrix, phon_matrix, frequency_list, labels = get_lexical_data(domain, embeddings)
+    norms, similarity_matrix, phon_matrix, frequency_list, labels = get_lexical_data(domain, embeddings, additions)
     # items without a vocabulary match become 'UNK' with the 'r' choice; add UNK only when it is used,
     # so the models' vocabulary is unchanged for data without it
     if uses_unk(data):
@@ -487,6 +496,13 @@ def uses_unk(data):
     return any('UNK' in item[1] for item in data)
 
 
+def write_vocab(zipf, session):
+    '''Write forager_vocab.csv: the vocabulary the run used, with its source (base or addition).'''
+    labels, _ = session.vocab()
+    with zipf.open('forager_vocab.csv', 'w') as csvf:
+        pd.DataFrame({'vocab': labels, 'source': session.sources()}).to_csv(csvf, index=False)
+
+
 def write_run_info(zipf, args, lexicon_info, data):
     '''Write run_info.json: the forager version, the run's options and the lexical data used.'''
     info = {'forager_version': __version__,
@@ -496,8 +512,10 @@ def write_run_info(zipf, args, lexicon_info, data):
             'model': args.model,
             'seed': args.seed if args.pipeline == 'models' else None,
             'remove_repeats': args.remove_repeats,
-            'corrections': os.path.basename(args.corrections) if args.corrections else None}
+            'corrections': os.path.basename(args.corrections) if args.corrections else None,
+            'known_word_rule': not args.no_known_words}
     info.update(lexicon_info)
+    info.update(session.describe())
     info['unk_added'] = uses_unk(data) and args.pipeline != 'evaluate_data'
     with zipf.open('run_info.json', 'w') as f:
         f.write((json.dumps(info, indent=2) + '\n').encode('utf-8'))
@@ -610,6 +628,8 @@ parser.add_argument('--pei_prior', type=float, default=None, help='fix PEI prior
 parser.add_argument('--remove_repeats', action='store_true', help='remove consecutive repeats of an item within a list (e.g. "cat, cat"); they are reported either way')
 parser.add_argument('--corrections', type=str, default=None, help='path to a file with two columns, entry and replacement, applied before matching items to the vocabulary')
 parser.add_argument('--embeddings', type=str, default='use', choices=['use', 'gte'], help="embeddings for the semantic similarities: 'use' (Universal Sentence Encoder, default) or 'gte' (thenlper/gte-large)")
+parser.add_argument('--vocab', type=str, default='expand', choices=['expand', 'base'], help="'expand' (default): unmatched items that are members of the category are added to your local vocabulary (needs forager[gte] for gte embeddings; otherwise runs as 'base'); 'base': use the shipped vocabulary only, to reproduce or share results")
+parser.add_argument('--no_known_words', action='store_true', help="typo-correct items even when they are real words (e.g. 'dinghy' becomes 'dingo'), as forager did before; use it only to reproduce results cleaned that way")
 parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help=f'seed for the start values of the model fits (default: {DEFAULT_SEED}); the same file and seed give the same betas')
 
 args = parser.parse_args()
@@ -655,12 +675,15 @@ try:
     lexicon_info = describe_lexicon(args.domain, args.embeddings)
 except (FileNotFoundError, ValueError) as e:
     parser.error(str(e))
-vocabpath = data_path(args.domain, 'vocab')
+session = VocabSession(args.domain, args.embeddings, args.vocab, source_file=os.path.basename(args.data))
+for note in session.notes:
+    print(note)
 
 
 if args.pipeline == 'evaluate_data':
     data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
-        remove_repeats=args.remove_repeats, corrections=args.corrections)
+        remove_repeats=args.remove_repeats, corrections=args.corrections, session=session,
+        known_word_rule=not args.no_known_words)
     with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
         # Save the first DataFrame as a CSV file inside the zip
         with zipf.open('evaluation_results.csv', 'w') as csvf:
@@ -670,10 +693,8 @@ if args.pipeline == 'evaluate_data':
         with zipf.open('processed_data.csv', 'w') as csvf:
             processed_df.to_csv(csvf, index=False)
         
-        # Save vocab as a CSV file inside the zip
-        with zipf.open('forager_vocab.csv', 'w') as csvf:
-            vocab = pd.read_csv(vocabpath, encoding="unicode-escape")
-            vocab.to_csv(csvf, index=False)
+        # Save the vocabulary used (base words and additions) inside the zip
+        write_vocab(zipf, session)
         write_run_info(zipf, args, lexicon_info, data)
 
         print(f"File 'evaluation_results.csv' detailing the changes made to the dataset has been saved in '{oname}'")
@@ -683,9 +704,10 @@ if args.pipeline == 'evaluate_data':
 elif args.pipeline == 'lexical':
     # Retrieve the Data for Getting Lexical Info
     data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
-        remove_repeats=args.remove_repeats, corrections=args.corrections)
+        remove_repeats=args.remove_repeats, corrections=args.corrections, session=session,
+        known_word_rule=not args.no_known_words)
     # Run subroutine for getting strictly the similarity & frequency values
-    lexical_results, _, _ = run_pipeline(data, args.domain, embeddings=args.embeddings)
+    lexical_results, _, _ = run_pipeline(data, args.domain, embeddings=args.embeddings, additions=session.additions)
     ind_stats = indiv_desc_stats(lexical_results)
     with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
         # Save the first DataFrame as a CSV file inside the zip
@@ -695,10 +717,8 @@ elif args.pipeline == 'lexical':
         # Save the second DataFrame as a CSV file inside the zip
         with zipf.open('processed_data.csv', 'w') as csvf:
             processed_df.to_csv(csvf, index=False)
-        # Save vocab as a CSV file inside the zip
-        with zipf.open('forager_vocab.csv', 'w') as csvf:
-            vocab = pd.read_csv(vocabpath, encoding="unicode-escape")
-            vocab.to_csv(csvf, index=False)
+        # Save the vocabulary used (base words and additions) inside the zip
+        write_vocab(zipf, session)
         write_run_info(zipf, args, lexicon_info, data)
         # save lexical results
         with zipf.open('lexical_results.csv','w') as csvf:
@@ -724,10 +744,12 @@ elif args.pipeline == 'switches':
     # Run subroutine for getting model outputs
     print("Checking Data ...")
     data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
-        remove_repeats=args.remove_repeats, corrections=args.corrections)
+        remove_repeats=args.remove_repeats, corrections=args.corrections, session=session,
+        known_word_rule=not args.no_known_words)
     print("Running Pipeline ...")
     lexical_results, switch_results, _ = run_pipeline(data, args.domain, switch_type=args.switch,
-        parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params, embeddings=args.embeddings)
+        parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params, embeddings=args.embeddings,
+        additions=session.additions)
     ind_stats = indiv_desc_stats(lexical_results, switch_results)
     agg_stats = agg_desc_stats(switch_results)
     with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
@@ -739,10 +761,8 @@ elif args.pipeline == 'switches':
         with zipf.open('processed_data.csv', 'w') as csvf:
             processed_df.to_csv(csvf, index=False)
 
-        # Save vocab as a CSV file inside the zip
-        with zipf.open('forager_vocab.csv', 'w') as csvf:
-            vocab = pd.read_csv(vocabpath, encoding="unicode-escape")
-            vocab.to_csv(csvf, index=False)
+        # Save the vocabulary used (base words and additions) inside the zip
+        write_vocab(zipf, session)
         write_run_info(zipf, args, lexicon_info, data)
 
         # save lexical results
@@ -783,12 +803,13 @@ elif args.pipeline == 'models':
     # Run subroutine for getting model outputs
     print("Checking Data ...")
     data, replacement_df, processed_df = retrieve_data(args.data, args.domain, time_type=args.time_type, time_units=args.time_units,
-        remove_repeats=args.remove_repeats, corrections=args.corrections)
+        remove_repeats=args.remove_repeats, corrections=args.corrections, session=session,
+        known_word_rule=not args.no_known_words)
     print("Running Pipeline ...")
     lexical_results, switch_results, forager_results = run_pipeline(
         data, args.domain, switch_type=args.switch, model_type=args.model,
         parallel=args.parallel, n_workers=args.n_workers, switch_params=switch_params, seed=args.seed,
-        embeddings=args.embeddings)
+        embeddings=args.embeddings, additions=session.additions)
 
     ind_stats = indiv_desc_stats(lexical_results, switch_results)
     agg_stats = agg_desc_stats(switch_results, forager_results)
@@ -801,10 +822,8 @@ elif args.pipeline == 'models':
         with zipf.open('processed_data.csv', 'w') as csvf:
             processed_df.to_csv(csvf, index=False)
         
-        # Save vocab as a CSV file inside the zip
-        with zipf.open('forager_vocab.csv', 'w') as csvf:
-            vocab = pd.read_csv(vocabpath, encoding="unicode-escape")
-            vocab.to_csv(csvf, index=False)
+        # Save the vocabulary used (base words and additions) inside the zip
+        write_vocab(zipf, session)
         write_run_info(zipf, args, lexicon_info, data)
         # save lexical results
         with zipf.open('lexical_results.csv','w') as csvf:

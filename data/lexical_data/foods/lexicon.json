@@ -4,6 +4,7 @@
   "vocab": "vocab.csv",
   "frequencies": "USE_frequencies.csv",
   "phonological_matrix": "USE_phonological_matrix.csv",
+  "pronunciations": "pronunciations.json",
   "vocab_fingerprint": "sha256:c60d68cdf3c77b5f",
   "embeddings": {
     "use": {
@@ -27,5 +28,16 @@
       "sentence_transformers": "6.3.0",
       "torch": "2.16.0+cpu"
     }
+  },
+  "category": {
+    "label": "a food or an ingredient",
+    "terms": "category_terms.txt.gz",
+    "terms_sources": [
+      "USDA FoodData Central food descriptions: SR Legacy 2018-04, Foundation 2026-10-29, FNDDS 2024-10-31 (public domain)",
+      "Open English WordNet 2026, hyponyms of food (CC BY 4.0)"
+    ],
+    "nli_model": "MoritzLaurer/deberta-v3-large-zeroshot-v2.0",
+    "nli_template": "This is {}.",
+    "nli_threshold": 0.2
   }
 }

@@ -106,14 +106,69 @@ class Lexicon:
         labels (list), frequencies (N array), embeddings (N x D array), semantic_matrix and
         phonological_matrix (N x N arrays), and info: a dict that describes the data and goes into
         the results (domain, embedding model, template, vocab version, size and fingerprint).
+        sources lists 'base' or 'addition' for each word; decimals is the rounding of the semantic
+        similarities (None: not rounded).
     '''
-    def __init__(self, labels, frequencies, embeddings, semantic_matrix, phonological_matrix, info):
+    def __init__(self, labels, frequencies, embeddings, semantic_matrix, phonological_matrix, info,
+                 sources=None, decimals=None):
         self.labels = labels
         self.frequencies = frequencies
         self.embeddings = embeddings
         self.semantic_matrix = semantic_matrix
         self.phonological_matrix = phonological_matrix
         self.info = info
+        self.sources = list(sources) if sources is not None else ['base'] * len(labels)
+        self.decimals = decimals
+
+    def extend(self, words, frequencies, embeddings, phonological_rows):
+        '''
+            A new Lexicon with words appended (the vocabulary additions, see forager.additions).
+
+            Args:
+                words (list of str): M new words, none of them already in the vocabulary.
+                frequencies (M array): their log frequencies.
+                embeddings (M x D array): their embeddings, made with this lexicon's model and template.
+                phonological_rows (M x (N + M) array): each new word's phonological similarity to the
+                    N current words and to the M new words, in that order.
+            The current pairs keep their values exactly; the new rows of the semantic matrix are the
+            cosine of the new embeddings with all embeddings, rounded like the current ones.
+        '''
+        words = list(words)
+        n, m = len(self.labels), len(words)
+        if m == 0:
+            return self
+        clash = set(words) & set(self.labels)
+        if clash or len(set(words)) < m:
+            raise ValueError(f"Words to add must be new and distinct: {sorted(clash) or words}")
+        embeddings = np.asarray(embeddings)
+        phonological_rows = np.asarray(phonological_rows, dtype=float)
+        if embeddings.shape != (m, self.embeddings.shape[1]):
+            raise ValueError(f"Expected {m} x {self.embeddings.shape[1]} embeddings, got {embeddings.shape}.")
+        if phonological_rows.shape != (m, n + m):
+            raise ValueError(f"Expected {m} x {n + m} phonological rows, got {phonological_rows.shape}.")
+
+        vectors = np.vstack([self.embeddings, embeddings.astype(self.embeddings.dtype)])
+        unit = np.asarray(vectors, dtype=np.float64)
+        unit = unit / np.linalg.norm(unit, axis=1, keepdims=True)
+        new_rows = unit[n:] @ unit.T
+        if self.decimals is not None:
+            new_rows = np.round(new_rows, self.decimals)
+        semantic = np.empty((n + m, n + m))
+        semantic[:n, :n] = self.semantic_matrix
+        semantic[n:, :] = new_rows
+        semantic[:n, n:] = new_rows[:, :n].T
+
+        phonological = np.empty((n + m, n + m))
+        phonological[:n, :n] = self.phonological_matrix
+        phonological[n:, :] = phonological_rows
+        phonological[:n, n:] = phonological_rows[:, :n].T
+
+        labels = self.labels + words
+        info = dict(self.info)
+        info['additions_count'] = info.get('additions_count', 0) + m
+        info['additions_fingerprint'] = vocab_fingerprint(labels)
+        return Lexicon(labels, np.concatenate([self.frequencies, np.asarray(frequencies, dtype=float)]), vectors,
+                       semantic, phonological, info, self.sources + ['addition'] * m, self.decimals)
 
 
 def _embedding_entry(manifest, domain, embeddings):
@@ -146,10 +201,21 @@ def describe_lexicon(domain, embeddings='use', data_dir=DEFAULT_DATA_DIR):
     return _info(manifest, domain, embeddings, entry, labels)
 
 
-def load_lexicon(domain, embeddings='use', data_dir=DEFAULT_DATA_DIR):
+def read_pronunciations(domain, data_dir=DEFAULT_DATA_DIR):
+    '''{word: first pronunciation (list of ARPAbet phonemes)} for the vocabulary of a domain.'''
+    manifest = read_manifest(domain, data_dir)
+    if 'pronunciations' not in manifest:
+        raise ValueError(f"The lexical data of '{domain}' list no pronunciations file in {MANIFEST}.")
+    with open(os.path.join(domain_dir(domain, data_dir), manifest['pronunciations']), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def load_lexicon(domain, embeddings='use', data_dir=DEFAULT_DATA_DIR, additions=None):
     '''
         Load the lexical data of a domain with the named embeddings (a key of the manifest's
         "embeddings"). Raises an error that names the available embeddings if there is no such key.
+        additions: optional forager.additions.Additions (words, frequencies, embeddings,
+        phonological rows) appended to the vocabulary with Lexicon.extend.
     '''
     manifest = read_manifest(domain, data_dir)
     folder = domain_dir(domain, data_dir)
@@ -173,4 +239,8 @@ def load_lexicon(domain, embeddings='use', data_dir=DEFAULT_DATA_DIR):
                          f"for {len(labels)} words.")
 
     info = _info(manifest, domain, embeddings, entry, labels)
-    return Lexicon(labels, frequencies, vectors, semantic_matrix, phonological_matrix, info)
+    lexicon = Lexicon(labels, frequencies, vectors, semantic_matrix, phonological_matrix, info,
+                      decimals=entry.get('round'))
+    if additions is not None and len(additions.words):
+        lexicon = lexicon.extend(additions.words, additions.frequencies, additions.embeddings, additions.phonological)
+    return lexicon

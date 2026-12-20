@@ -4,6 +4,7 @@
   "vocab": "vocab.csv",
   "frequencies": "USE_frequencies.csv",
   "phonological_matrix": "USE_phonological_matrix.csv",
+  "pronunciations": "pronunciations.json",
   "vocab_fingerprint": "sha256:769b250253229958",
   "embeddings": {
     "use": {
@@ -40,5 +41,16 @@
       "sentence_transformers": "6.3.0",
       "torch": "2.15.0+cu132"
     }
+  },
+  "category": {
+    "label": "an animal species or breed",
+    "terms": "category_terms.txt.gz",
+    "terms_sources": [
+      "iNaturalist taxonomy, English common names of Animalia (Zenodo 10.5281/zenodo.14975540, March 2025, CC0)",
+      "Open English WordNet 2026, hyponyms of animal (CC BY 4.0)"
+    ],
+    "nli_model": "MoritzLaurer/deberta-v3-large-zeroshot-v2.0",
+    "nli_template": "This is {}.",
+    "nli_threshold": 0.2
   }
 }
