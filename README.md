@@ -1,10 +1,20 @@
-# forager [version 2.0]
+# forager [version 3.0]
 
 **NOTE**: If you are looking for the original version of *forager*, please refer to the [v1 release](https://github.com/thelexiconlab/forager/releases/tag/v1).
 
 `forager` is a Python package for analyzing verbal fluency data and implementing models of memory search. The package can be used for obtaining automated cluster/switch designations for verbal fluency lists, as well as for implementing optimal foraging models on verbal fluency data. The package includes a command-line as well as a web interface for executing the models on fluency data.
 
-The details below describe how to install and use the package from the command line. For *animals* data, you can also use `forager` through the [web interface](https://forager.research.bowdoin.edu/).
+The details below describe how to install and use the package from the command line. For *animals* data, you can also use `forager` through the [web interface](https://forager.research.bowdoin.edu/). To fit the models without installing anything, open `forager_colab_notebook.ipynb` in [Google Colab](https://colab.research.google.com/github/thelexiconlab/forager/blob/master/forager_colab_notebook.ipynb).
+
+## What's new in version 3.0
+
+- Semantic similarity now comes from GTE (`thenlper/gte-large`) by default. The Universal Sentence Encoder (USE) used before is still available with `--embeddings use`. The two models give different similarities, so betas, NLL and switch designations from one can't be compared with the other; `run_info.json` in every results file records which model was used. On the psyrev animals data, the static model fits worse with GTE than with USE, by about 0.2 nats per item.
+- The default vocabulary is now version 2026-12-20. It removes 81 entries from the previous version (2026-10-23): words that are not members of the category, misspellings, cut-off names and duplicate spellings. Removed misspellings are mapped to the right word when the data are cleaned (e.g. "kuala" becomes "koala").
+- Items that match no vocabulary word but are members of the category are added to your own local vocabulary (`--vocab expand`, the default). See [Vocabulary expansion](#vocabulary-expansion).
+- The known-word rule: typo matching used to turn real words into vocabulary words that look like them ("dinghy", a boat, became "dingo"), adding a word the participant never said. Items that are English words or known category members are no longer replaced by a different word; they stay unmatched and go to vocabulary expansion or the OOV choice. `--no_known_words` restores the earlier behaviour.
+- The multimodal, multimodaldelta and PEI methods z-score semantic and phonological similarity within each list before mixing them with alpha.
+
+To come as close as possible to results made with forager 2.0, run with `--embeddings use --vocab base --vocab_version 2026-10-23 --no_known_words`. Small differences remain (z-scored mixing, seeded model fits); for exactly the earlier results, install the earlier release.
 
 ## Installation:
 
@@ -14,7 +24,7 @@ In order to install the package as is , there are two options
 
 To install the broader package, including command-line interfacable programs along with metadata, we encourage you to use the following installation instructions:
 
-    1. Clone this github repository to a home directory of your choice``        git clone https://github.com/thelexiconlab/forager.git        ``
+    1. Install Git LFS (https://git-lfs.com): the embeddings and phonological similarities in data/lexical_data are stored with it. Then clone this github repository to a home directory of your choice``        git clone https://github.com/thelexiconlab/forager.git        ``
 
     2. Change into the cloned repository and install the requirements:``        cd forager && pip install -r requirements.txt        ``
 
@@ -41,6 +51,8 @@ Requirements (see `requirements.txt`):
 - scipy>=1.9.2
 - tqdm>=4.64
 - wordfreq>=3.1
+
+These are enough to run forager on the vocabulary we provide. Vocabulary expansion and making new lexical data also need sentence-transformers and PyTorch: `pip install 'forager[gte]'` (or `pip install sentence-transformers torch`). Without them, forager runs on the shipped vocabulary only (as with `--vocab base`).
 
 ## Input File Format
 
@@ -130,9 +142,17 @@ In order to utilize the package, there are a few key parameters that must be sat
 
     13. corrections (optional): The --corrections flag takes the path to a file with two columns (with a header): an item as written in your data and its replacement, e.g. "doogang,dugong". These replacements are applied before items are matched to the vocabulary
 
-    14. embeddings (optional): The --embeddings flag chooses the word embeddings for the semantic similarities: 'use' (Universal Sentence Encoder, the default) or 'gte' (thenlper/gte-large; available for animals). The embedding model, the vocabulary version and a fingerprint of the vocabulary are saved in run_info.json in the results
+    14. embeddings (optional): The --embeddings flag chooses the word embeddings for the semantic similarities: 'gte' (thenlper/gte-large, the default) or 'use' (Universal Sentence Encoder, the default before version 3.0). Both are available for all three domains. The embedding model, the vocabulary version and a fingerprint of the vocabulary are saved in run_info.json in the results
 
     15. seed (optional): The --seed flag sets the seed for the start values of the model fits (default: 0). The same file and seed give the same betas, with or without --parallel
+
+    16. vocab (optional): The --vocab flag chooses what happens to items that match no vocabulary word
+        a. expand (default): items that are members of the category are added to your local vocabulary (see Vocabulary expansion below). Needs sentence-transformers and PyTorch; without them forager runs as with 'base'
+        b. base: use the vocabulary we provide only, e.g. to reproduce or share results
+
+    17. vocab_version (optional): The --vocab_version flag chooses the version of the vocabulary we provide: 2026-12-20 (the default) or 2026-10-23 (the vocabulary of forager 2.0). Use 2026-10-23 to reproduce results made with the earlier vocabulary
+
+    18. no_known_words (optional): The --no_known_words flag typo-corrects items even when they are real words (e.g. "dinghy" becomes "dingo"), as forager did before version 3.0. Use it only to reproduce results cleaned that way
 
 Below are sample executions to execute the code, on example data we provide with our package:
 
@@ -180,17 +200,37 @@ Below are sample executions to execute the code, on example data we provide with
    python run_foraging.py --data data/fluency_lists/psyrev_data.txt --pipeline models --model all --switch all --domain animals --parallel --n_workers 4
    ```
 
+### Vocabulary expansion
+
+When an item matches no vocabulary word (and is not a likely typo of one), forager checks whether it is a member of the category, and with `--vocab expand` adds it to your local vocabulary: GTE gives its embedding, `wordfreq` its frequency and CMUdict (or its spelling) its pronunciation. A word is a member if it is in our lists of known category members (from iNaturalist, USDA FoodData Central, O*NET and Open English WordNet; see `data/README.md`) or if a zero-shot classification model (`MoritzLaurer/deberta-v3-large-zeroshot-v2.0`, about 850 MB, downloaded the first time it is needed) judges it to be one. Items that are not accepted are handled with the OOV choice (exclude, truncate or random) and listed in the evaluation results with a reason.
+
+- The added words are kept on your computer, outside the repository: in the folder named by the `FORAGER_HOME` environment variable, or else in `~/.local/share/forager` (Linux), `~/Library/Application Support/forager` (macOS) or `%APPDATA%\forager` (Windows). Each domain, embedding model and vocabulary version has its own set, and they are used in every later run. No participant IDs are stored, only the word and the name of the file it came from.
+- Once added, a word is part of the vocabulary the models compare against, so the betas and NLL of the same file can change slightly as your vocabulary grows. `run_info.json` records the number of added words and a fingerprint of the vocabulary used; `forager_vocab.csv` marks each word as `base` or `addition`.
+- `manage_vocab.py` lists, adds, removes or exports the added words:
+
+  ```
+  python manage_vocab.py list   --domain animals
+  python manage_vocab.py add    --domain animals quokka "witchetty grub"
+  python manage_vocab.py add    --domain animals --force shubunkin   # add a word the check does not accept
+  python manage_vocab.py remove --domain animals quokka
+  python manage_vocab.py clear  --domain animals
+  python manage_vocab.py export --domain animals additions_animals.csv
+  ```
+- Words that a vocabulary version removed as errors (e.g. "all foods") are never added back.
+
 ## Functionality
 
 ### Outputs
+
+Every results file also contains `run_info.json`, which records the forager version, the options of the run (pipeline, switch, model, seed, known-word rule), the embedding model, the vocabulary version, its size and fingerprint, and the vocabulary expansion (mode, number of added words, words added or not added in this run and the category check used).
 
 Different output files are generated when forager is run, based on the use case:
 
 - **Evaluate/Check Data**: If the user first evaluates the data they wish to analyze, the following files will be available for download via a `.zip` file:
 
-  - `evaluation_results.csv`: This file will contain the results from *forager*'s evaluation of all the items in the data against its own vocabulary. The `evaluation` column in the file will describe whether an exact match to the item was found (FOUND), or a reasonable replacement was made (REPLACE), and how the OOV items were handled based on the user-specified policy (EXCLUDE/TRUNCATE/UNK). The `replacement` column in the file will describe the specific replacements made to the items. The `cleaned` column shows the item after normalisation, `reason` says why an item was flagged (`empty`, `short`, `repeat`, `oov`, `ambiguous`, or `after_oov` for items removed by truncation), `match` says how a match was found (`exact`, `spacing`, `plural`, `typo` or `user`), `candidates` lists the equally close vocabulary words of an ambiguous item, and `repeat` is True for every consecutive repeat, whether it was kept or removed.
+  - `evaluation_results.csv`: This file will contain the results from *forager*'s evaluation of all the items in the data against its own vocabulary. The `evaluation` column in the file will describe whether an exact match to the item was found (FOUND), or a reasonable replacement was made (REPLACE), and how the OOV items were handled based on the user-specified policy (EXCLUDE/TRUNCATE/UNK). The `replacement` column in the file will describe the specific replacements made to the items. The `cleaned` column shows the item after normalisation, `reason` says why an item was flagged (`empty`, `short`, `repeat`, `oov`, `ambiguous`, `after_oov` for items removed by truncation, `added` for items added to your vocabulary (evaluation ADDED), `intrusion` for English words that are not category members, `not_recognised` for items neither our lists nor the category check recognise, and `new_word` for category members that were not added because the run used `--vocab base`), `match` says how a match was found (`exact`, `fixed` for a misspelling removed from the vocabulary, `spacing`, `plural`, `typo`, `variant`, `added` or `user`), `candidates` lists the equally close vocabulary words of an ambiguous item, and `repeat` is True for every consecutive repeat, whether it was kept or removed.
   - `processed_data.csv`: This file will contain the final data that will be submitted for further analyses to *forager*. Users should carefully inspect this file to ensure that it aligns with their expectations, and make changes if needed.
-  - `forager_vocab.csv`: This file contains the vocabulary used by *forager* to conduct the evaluation. We provide this file so that users can make changes to their data if needed before they proceed with other analyses.
+  - `forager_vocab.csv`: This file contains the vocabulary used by *forager* to conduct the evaluation, with a `source` column: `base` for the vocabulary we provide and `addition` for words added to your local vocabulary. We provide this file so that users can make changes to their data if needed before they proceed with other analyses.
 - **Get Lexical Values**: If the user selects this option, the following files will be available for download via a `.zip` file:
 
   - `lexical_results.csv`: This file contains item-wise lexical metrics (semantic similarity, phonological similarity, and word frequency). The semantic and phonological similarities indicate the similarity between the previous item and current item (the first item will have an arbitrary value of .0001),  whereas the frequency values indicate the frequency of the current item in the English language (Zipf frequency from the `wordfreq` package). When timing data is provided, this file also includes: `Cumulative_IRT` (cumulative response time in seconds), `IRT` (inter-response time in seconds, where the first item's IRT equals its cumulative time), and `Slope_Difference` (the difference between actual and predicted retrieval rates from an exponential fit; NaN for the first item).
@@ -203,7 +243,7 @@ Different output files are generated when forager is run, based on the use case:
   - `individual_descriptive_stats.csv`: In addition to the metrics available from lexical results (mean/SD of lexical values and number of items), this file will also contain the total number of switches and the mean/SD of cluster size for each switch method. A switch item starts a new cluster, so it counts towards the next cluster, not the previous one.
   - `aggregate_descriptive_stats.csv`: This file will contain mean/SD for the number of switches (aggregated across all participants) for each switch method.
   - The three files from the evaluation phase
-- **Get Models**: If the user selects this option, they will be redirected to a Colab notebook, where they can upload their data and run the models. In addition to the files generated in the **Get Switches** option, the following files will be available for download via a `.zip` file:
+- **Get Models**: If the user selects this option, they will be redirected to a Colab notebook (`forager_colab_notebook.ipynb`), where they can upload their data and run the models. In addition to the files generated in the **Get Switches** option, the following files will be available for download via a `.zip` file:
 
   - `model_results.csv`: This file will contain the model-based negative log-likelihoods for the selected models, as well as the best-fitting parameter values for semantic, phonological, and frequency cues for each model, at the subject level.e
   - `aggregate_descriptive_stats.csv`: In addition to the metrics available from the **Get Switches** option, this file will also contain the mean/SD values of the parameters (aggregated across all participants) for each model and switch method.
@@ -248,11 +288,11 @@ The source code for these methods can be found inside `forager/cues.py`. We curr
 
 Semantic Similarity Matrix Generation
 
-- The semantic similarity matrix is the pairwise cosine similarity of the word embeddings of all items in the vocabulary, computed when the lexical data are loaded (`forager/lexicon.py`). Each domain folder in `data/lexical_data/` has a `lexicon.json` file that lists its vocabulary, frequency, phonological and embedding files. The USE similarities are rounded to 3 decimals, as in the earlier USE similarity matrices.
+- The semantic similarity matrix is the pairwise cosine similarity of the word embeddings of all items in the vocabulary, computed when the lexical data are loaded (`forager/lexicon.py`). GTE similarities are the raw cosine of the embeddings of the bare words; the USE similarities are rounded to 3 decimals, as in the earlier USE similarity matrices. Each domain folder in `data/lexical_data/` has a `lexicon.json` file that lists its frequency, phonological and embedding files and its vocabulary versions (see `data/README.md`).
 
 Phonological Matrix Generation
 
-- The phonological similarity matrix computes the pairwise normalized edit distance between the phonemic transcriptions of all items in the space indexed by a list (``labels``). Phonemic transcriptions are obtained via CMUdict, which uses Arpabet phonemic transcriptions.
+- The phonological similarity matrix computes the pairwise normalized edit distance between the phonemic transcriptions of all items in the space indexed by a list (``labels``). Phonemic transcriptions are obtained via CMUdict, which uses Arpabet phonemic transcriptions. The similarities have 3 decimals and are stored in `phonological_matrix.npz` (see `data/README.md`).
 
 Frequency Data Generation
 
@@ -269,6 +309,7 @@ We also provide functions to obtain embeddings and frequency data for a given vo
 Embeddings
 
 - `forager/embeddings.py` embeds words with GTE (`thenlper/gte-large`, through sentence-transformers) or the Universal Sentence Encoder (the model trained with a deep averaging network (DAN) encoder). Running forager on the lexical data we provide needs neither. To make new embeddings, install the optional dependencies (`pip install 'forager[gte]'` or `pip install 'forager[use]'`) and run `create_lexical_data.py`, e.g. `python create_lexical_data.py --domain animals --embeddings gte`. This saves the embeddings as a `.npy` file in the domain folder and lists them in its `lexicon.json`.
+- To make lexical data for a new category, give a word list and/or a WordNet branch, and the category as a phrase for the category check: `python create_lexical_data.py --domain instruments --words instruments.txt --label "a musical instrument"` (or `--wordnet musical_instrument.n.01`). This writes the frequencies, pronunciations, phonological similarities, known category members and GTE embeddings to `data/lexical_data/instruments/`, and `--domain instruments` then works like the other domains.
 
 Frequency
 
@@ -284,7 +325,7 @@ The source code for this data preprocessing method can be found inside `forager/
 - It takes in a path to a delimited data file (CSV, TXT, TSV, etc.). The first row is assumed to be a header. Columns are mapped by header name (case-insensitive), not by position. Required columns are `SID` (participant ID) and `entry` (response item). Optional columns are `timepoint` (for grouping multiple lists per participant) and `time` (response times for timing-based switch methods). Accepted delimiters include commas, tabs, semicolons, pipes, and spaces.
 - When a `time` column is present, the timing format and units can be specified via the `--time_type` (`cumulative` or `irt`) and `--time_units` (`s` or `ms`) flags. Timing data is required for the `slope_difference` and `pei` switch methods. Inter-response times are added up within each list before items are removed during cleaning, so removed items still count towards the times of later items. The timing methods cannot use a list with a missing or non-numeric time, a time earlier than the one before it, or two items with the same time: every item of such a list is coded 2 (undefined) by `slope_difference` and `pei`, and the evaluation message names these lists.
 - Rows with a missing `SID` or `entry` are removed. Entries are normalised: accents are removed, letters are lowercased, only letters, digits, spaces, hyphens, apostrophes and `&` are kept (underscores become spaces), and repeated spaces are collapsed. Entries of one character or fewer are then removed.
-- Each entry is matched against the vocabulary used in the lexical metrics, in this order: an exact match; a match that differs only in spaces, hyphens or apostrophes (`polarbear`, `polar-bear` → `polar bear`); a regular plural (`cats` → `cat`); and a likely typo, the closest vocabulary word within 1 edit for entries of 3–4 characters, 2 edits for 5–9 characters and 3 edits for 10 or more (insertions, deletions, substitutions and swaps of adjacent letters). If two or more vocabulary words are equally close (e.g. "mose": moose, mouse, mole), the item is not replaced: it is marked `ambiguous`, its candidates are listed in the evaluation results, and it is handled like an OOV item. To choose a replacement, add it to a `--corrections` file. Single words that are common English words (Zipf frequency of 3 or more in the `wordfreq` package, e.g. "then" or "plot") are not treated as typos, so they are not replaced by a similar-looking animal. Replacements from a `--corrections` file are applied before matching.
+- Each entry is matched against the vocabulary used in the lexical metrics, in this order: an exact match; a misspelling or cut-off name that the vocabulary version removed, replaced by the word given for it (`kuala` → `koala`); a match that differs only in spaces, hyphens or apostrophes (`polarbear`, `polar-bear` → `polar bear`); a regular plural (`cats` → `cat`); and a likely typo, the closest vocabulary word within 1 edit for entries of 3 or 4 characters, 2 edits for 5 to 9 characters and 3 edits for 10 or more (insertions, deletions, substitutions and swaps of adjacent letters). If two or more vocabulary words are equally close (e.g. "mose": moose, mouse, mole), the item is not replaced: it is marked `ambiguous`, its candidates are listed in the evaluation results, and it is handled like an OOV item. To choose a replacement, add it to a `--corrections` file. Single words that are common English words (Zipf frequency of 3 or more in the `wordfreq` package, e.g. "then" or "plot") are not treated as typos, so they are not replaced by a similar-looking animal. Under the known-word rule, entries that are English words (in Open English WordNet) or known category members are not treated as typos either (e.g. "dinghy" is not replaced by "dingo"), except for a spelling variant of the same word ("paediatrician" → "pediatrician") or the plural of a vocabulary word ("chive" → "chives"); `--no_known_words` turns this off. Replacements from a `--corrections` file are applied before matching. Entries that still have no match are checked for vocabulary expansion (see above).
 - Consecutive repeats within a list are flagged in the evaluation results (`repeat` column), and removed from the processed data with `--remove_repeats`; removed repeats stay in the evaluation results.
 - To handle items with no match or an ambiguous match (OOV items), the user will be given three options. First, they can *truncate* the fluency list at the first occurrence of such a word. Second, they can *exclude* any such words but continue with the rest of the list, as if that word was never produced. Third, the word can be assigned a mean semantic vector (denoted by *UNK*), mean phonological similarity, and 0.0001 frequency. *UNK* is added to the lexical data when the data use it: its semantic similarity to each word is the cosine with the mean of all word embeddings, and its phonological similarity to each word is the mean of the phonological matrix.
 - A file outlining the edits made to the original data will be saved. The fluency data is then reformatted into a list of tuples, each containing the participant ID and the corresponding fluency list.

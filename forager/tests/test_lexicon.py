@@ -101,6 +101,12 @@ def test_info_describes_the_data():
     assert info['similarity'] == 'cosine, rounded to 3 decimals'
 
 
+def test_gte_is_the_default_embeddings():
+    info = describe_lexicon('animals', data_dir=lexical_dir)
+    assert info['embeddings'] == 'gte' and info['embedding_model'] == 'thenlper/gte-large'
+    assert info['embedding_template'] is None and info['similarity'] == 'cosine'
+
+
 # ---------------------------------------------------------------- loader
 
 def test_load_lexicon_from_npy(toy_domain):

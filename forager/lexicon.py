@@ -55,6 +55,8 @@ import numpy as np
 import pandas as pd
 
 MANIFEST = 'lexicon.json'
+# embeddings used when none are named: thenlper/gte-large, bare word, raw cosine (forager 3.0)
+DEFAULT_EMBEDDINGS = 'gte'
 DEFAULT_DATA_DIR = os.path.join('data', 'lexical_data')
 
 
@@ -334,7 +336,7 @@ def _info(manifest, domain, embeddings, entry, labels, vocab_version):
     }
 
 
-def describe_lexicon(domain, embeddings='use', data_dir=DEFAULT_DATA_DIR, vocab_version=None):
+def describe_lexicon(domain, embeddings=DEFAULT_EMBEDDINGS, data_dir=DEFAULT_DATA_DIR, vocab_version=None):
     '''The info dict of load_lexicon, without loading the embeddings and matrices.'''
     manifest = read_manifest(domain, data_dir)
     entry = _embedding_entry(manifest, domain, embeddings)
@@ -351,7 +353,7 @@ def read_pronunciations(domain, data_dir=DEFAULT_DATA_DIR):
         return json.load(f)
 
 
-def load_lexicon(domain, embeddings='use', data_dir=DEFAULT_DATA_DIR, additions=None, vocab_version=None):
+def load_lexicon(domain, embeddings=DEFAULT_EMBEDDINGS, data_dir=DEFAULT_DATA_DIR, additions=None, vocab_version=None):
     '''
         Load the lexical data of a domain with the named embeddings (a key of the manifest's
         "embeddings"). Raises an error that names the available embeddings if there is no such key.

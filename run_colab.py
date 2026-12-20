@@ -3,7 +3,10 @@ from forager.foraging import forage, start_rng, DEFAULT_SEED
 from forager.switch import switch_delta, switch_multimodal, switch_simdrop, switch_norms_associative, switch_norms_categorical, switch_slope_difference, switch_pei, cluster_lengths
 from forager.cues import create_history_variables
 from forager.utils import prepareData_colab, add_unk
-from forager.lexicon import load_lexicon, read_vocab
+from forager.lexicon import DEFAULT_EMBEDDINGS, describe_lexicon, load_lexicon, read_vocab
+from forager.category import known_words
+from forager._version import __version__
+import json
 import pandas as pd
 import numpy as np
 import os, sys
@@ -38,18 +41,33 @@ switch_methods = ['simdrop','multimodal','norms_associative', 'norms_categorical
 
 
 #Methods
-def retrieve_data(path, fp, time_type='cumulative', time_units='s'):
+def retrieve_data(path, fp, time_type='cumulative', time_units='s', known_word_rule=True):
     """
     1. Verify that data path exists
-
+    2. Clean the data and match it to the animals base vocabulary. With known_word_rule, entries
+       that are real English words or known animal names are not typo-corrected into other
+       vocabulary words (e.g. "dinghy" is not turned into "dingo"), as in run_foraging.py. The
+       Colab notebook does not add new words to the vocabulary.
     """
     if os.path.exists(path) == False:
         ex_str = "Provided path to data \"{path}\" does not exist. Please specify a proper path".format(path=path)
         raise Exception(ex_str)
-    data = prepareData_colab(path, time_type=time_type, time_units=time_units)
+    data = prepareData_colab(path, time_type=time_type, time_units=time_units,
+                             known_words=known_words('animals') if known_word_rule else None)
     return data
 
-def get_lexical_data(embeddings='use'):
+
+def write_run_info(zipf, data_file, use, switch, model, embeddings, known_word_rule):
+    '''Write run_info.json: the forager version, the run's options and the lexical data used.'''
+    info = {'forager_version': __version__, 'pipeline': use, 'data_file': os.path.basename(data_file),
+            'switch': switch, 'model': model, 'seed': DEFAULT_SEED if use == 'models' else None,
+            'known_word_rule': known_word_rule}
+    info.update(describe_lexicon('animals', embeddings))
+    info['vocab_mode'] = 'base'
+    with zipf.open('run_info.json', 'w') as f:
+        f.write((json.dumps(info, indent=2) + '\n').encode('utf-8'))
+
+def get_lexical_data(embeddings=DEFAULT_EMBEDDINGS):
     norms = pd.read_csv(normspath, encoding="unicode-escape")
     lexicon = load_lexicon('animals', embeddings)
     return norms, lexicon.semantic_matrix, lexicon.phonological_matrix, lexicon.frequencies, lexicon.labels
@@ -240,7 +258,7 @@ def calculate_switch(switch, fluency_list, semantic_similarity, phon_similarity,
         return switch_names, switch_vecs, precomputed_slope_diffs, switch_probs
     return switch_names, switch_vecs, precomputed_slope_diffs
 
-def run_pipeline(data, switch_type=None, model_type=None, embeddings='use'):
+def run_pipeline(data, switch_type=None, model_type=None, embeddings=DEFAULT_EMBEDDINGS):
     """Single-pass pipeline that computes lexical, switch, and model results in one loop.
 
     Loads lexical data once and computes history variables once per subject,
@@ -250,7 +268,7 @@ def run_pipeline(data, switch_type=None, model_type=None, embeddings='use'):
         data: list of tuples (subj, fl_list[, fl_times]) from retrieve_data.
         switch_type: switch method name, or None to skip switches.
         model_type: model name, or None to skip models.
-        embeddings: name of the embeddings for the semantic similarities ('use' or 'gte').
+        embeddings: name of the embeddings for the semantic similarities ('gte', the default, or 'use').
 
     Returns:
         tuple: (lexical_results, switch_results, model_results) as DataFrames.
@@ -430,13 +448,14 @@ def agg_desc_stats(switch_results, model_results=None):
 
     return agg_df
 
-def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
+def execute_forager(data, use, switch = None, model = None, embeddings = DEFAULT_EMBEDDINGS, known_word_rule = True):
+    data_file = data
     if os.path.exists('output') == False:
         os.mkdir('output')
     oname = 'output/' + data + '_forager_results.zip'
 
     if use == "evaluate_data":
-        data, replacement_df, processed_df = retrieve_data(data, fp)
+        data, replacement_df, processed_df = retrieve_data(data, fp, known_word_rule=known_word_rule)
         with zipfile.ZipFile(oname, 'w', zipfile.ZIP_DEFLATED) as zipf:
             # Save the first DataFrame as a CSV file inside the zip
             with zipf.open('evaluation_results.csv', 'w') as csvf:
@@ -450,6 +469,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
             with zipf.open('forager_vocab.csv', 'w') as csvf:
                 vocab = pd.DataFrame({'vocab': read_vocab('animals')[0]})
                 vocab.to_csv(csvf, index=False)
+            write_run_info(zipf, data_file, use, switch, model, embeddings, known_word_rule)
 
             print(f"File 'evaluation_results.csv' detailing the changes made to the dataset has been saved in '{oname}'")
             print(f"File 'processed_data.csv' containing the processed dataset used in the forager pipeline saved in '{oname}'")
@@ -458,7 +478,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
     elif use == 'lexical':
         dname = 'lexical_results.csv'
         # Retrieve the Data for Getting Lexical Info
-        data, replacement_df, processed_df = retrieve_data(data, fp)
+        data, replacement_df, processed_df = retrieve_data(data, fp, known_word_rule=known_word_rule)
         # Run subroutine for getting strictly the similarity & frequency values 
         lexical_results, _, _ = run_pipeline(data, embeddings=embeddings)
         ind_stats = indiv_desc_stats(lexical_results)
@@ -474,6 +494,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
             with zipf.open('forager_vocab.csv', 'w') as csvf:
                 vocab = pd.DataFrame({'vocab': read_vocab('animals')[0]})
                 vocab.to_csv(csvf, index=False)
+            write_run_info(zipf, data_file, use, switch, model, embeddings, known_word_rule)
             # save lexical results
             with zipf.open(dname,'w') as csvf:
                 lexical_results.to_csv(csvf, index=False) 
@@ -498,7 +519,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
         # Run subroutine for getting strictly switch outputs 
         # Run subroutine for getting model outputs
         print("Checking Data ...")
-        data, replacement_df, processed_df = retrieve_data(data, fp)
+        data, replacement_df, processed_df = retrieve_data(data, fp, known_word_rule=known_word_rule)
         print("Running Pipeline ...")
         lexical_results, switch_results, _ = run_pipeline(data, switch_type=switch, embeddings=embeddings)
         ind_stats = indiv_desc_stats(lexical_results, switch_results)
@@ -516,6 +537,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
             with zipf.open('forager_vocab.csv', 'w') as csvf:
                 vocab = pd.DataFrame({'vocab': read_vocab('animals')[0]})
                 vocab.to_csv(csvf, index=False)
+            write_run_info(zipf, data_file, use, switch, model, embeddings, known_word_rule)
 
             # save lexical results
 
@@ -555,7 +577,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
             print(f"Please specify a proper switch method (e.g. {switch_methods})")
         # Run subroutine for getting model outputs
         print("Checking Data ...")
-        data, replacement_df, processed_df = retrieve_data(data, fp)
+        data, replacement_df, processed_df = retrieve_data(data, fp, known_word_rule=known_word_rule)
         print("Running Pipeline ...")
         lexical_results, switch_results, forager_results = run_pipeline(
             data, switch_type=switch, model_type=model, embeddings=embeddings)
@@ -576,6 +598,7 @@ def execute_forager(data, use, switch = None, model = None, embeddings = 'use'):
             with zipf.open('forager_vocab.csv', 'w') as csvf:
                 vocab = pd.DataFrame({'vocab': read_vocab('animals')[0]})
                 vocab.to_csv(csvf, index=False)
+            write_run_info(zipf, data_file, use, switch, model, embeddings, known_word_rule)
             # save lexical results
             with zipf.open(lexical_name,'w') as csvf:
                 lexical_results.to_csv(csvf, index=False) 

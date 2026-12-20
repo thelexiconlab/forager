@@ -3,26 +3,31 @@
 Below are descriptions of files which exist in our forager package. Primarily, the fluency list and lexical data are used in the pipeline
 
 ### Fluency Lists
-The fluency list folder contains existing fluency list data that can be utilized with our pipeline. We provide two initial datasets, including the *"psych review"* dataset, which is the original dataset used in analysis in Hills TT, Jones MN, Todd PM (2012). The second dataset, is a clinical dataset from a Dartmouth Study. 
+The fluency list folder contains fluency data that can be used with our pipeline:
+- psyrev_data.txt: the animal fluency data analysed in Hills TT, Jones MN, Todd PM (2012), "Optimal foraging in semantic memory" (the *"psych review"* dataset).
+- animals_timings_Lundin_et_al_2023.csv: animal fluency data with response times (in seconds, cumulative), from Lundin et al. (2023), for the timing-based switch methods (`slope_difference` and `pei`).
+- animals_sample.txt, foods_sample.txt, occupations_sample.txt: short examples for each domain.
 
-Fluency Lists should be formatted as follows:
-- There are no headers in the data files
-- There are two columns. The first column is the Subject ID. The second column is a fluency list item
-- Each row represents a singular fluency list item from a fluency list
-- Columns are delimited by a tabspace ('\t')
+Fluency data files are formatted as follows (see "Input File Format" in the main README):
+- The first row is a header. Columns are found by name, not by position: `SID` (or `id`, `subject`, `participant`) and `entry` (or `item`, `word`, `response`) are required; `timepoint` and `time` (or `rt`, `response_time`) are optional
+- Each row is one item of a fluency list
+- Columns can be delimited by commas, tabs, semicolons, pipes or spaces
 
-You are welcome to place your own fluency data in this folder, as long as they follow the specified format.
+You are welcome to place your own fluency data in this folder, as long as they follow this format.
 
 ### Lexical Data
-The lexical data folder contains multiple forms of lexical data. 
+The lexical data folder has one folder per domain (`animals`, `foods`, `occupations`). Each holds the following files, listed in its `lexicon.json` (the manifest that forager reads, see `forager/lexicon.py`):
+- lexicon.json: the file for each role, the vocabulary versions, the embedding models (with the model name, dimension and the vocabulary they were made for) and the settings of the category check.
+- frequencies.csv: the vocabulary, in order, with the Zipf frequency of each word from the `wordfreq` package (two columns, no header; words that wordfreq does not know have 0.0001).
+- phonological_matrix.npz: the N by N phonological similarity between the vocabulary words (normalised edit distance between their CMUdict pronunciations, 3 decimals). The matrix is symmetric, so the file holds its upper triangle as whole numbers (similarity x 1000), compressed; `forager.lexicon.read_phonological` reads it.
+- gte-large_embeddings.npy: the GTE embedding (`thenlper/gte-large`, 1024 dimensions, float32) of each vocabulary word, embedded as the bare word. The semantic similarity matrix is their cosine, computed when the data load.
+- USE_embeddings.npy: the Universal Sentence Encoder embedding (512 dimensions) of each vocabulary word, for `--embeddings use`. They are stored as float32 and read as the decimal values of the earlier USE files, so the similarities (rounded to 3 decimals) are exactly those of forager 2.0.
+- vocab_removed_2026-12-20.csv: the words that vocabulary version 2026-12-20 removes from the vocabulary of the files (2026-10-23), with the reason and, for misspellings and cut-off names, the vocabulary word that replaces them when data are cleaned.
+- pronunciations.json and category_terms.txt.gz: see "Category word lists" below.
 
-These include the following:
-- frequencies.csv : This contains frequency data for our large set of animals. These are derived from Google Books ngrams dataset.
-- phonmatrix.csv : This contains an N by N sized matrix containing the phonological similarity between items in the set of animals we have in our data. 
-- semantic_embeddings.csv: This contains a set of the original word2vec embeddings for the animals items, by which the similarity matrix is calculated.
-- similaritymatrix.csv:  This contains an N by N sized matrix containing semantic similarity between items in the set of animals we have in our data. 
+The embeddings, frequencies and phonological similarities are stored once, for the vocabulary of the files. A later vocabulary version only lists the words it removes: forager drops their rows when the data load, so every other pair of words keeps the same values in every version. `--vocab_version` chooses the version (default: the `default_vocab_version` of `lexicon.json`).
 
-You can provide your own lexical data too, which we provide functions for. However, it should follow similar format to the outline data. 
+The `.npy` and `.npz` files are stored with Git LFS. You can make lexical data for a new category with `create_lexical_data.py` (see the main README).
 
 ### Category word lists (vocabulary expansion)
 When a fluency item matches no vocabulary word, forager checks whether it belongs to the category before adding it to your local vocabulary, and the cleaning step does not "correct" items that are real English words into other vocabulary words. These checks use the following files in `lexical_data`:
@@ -30,7 +35,7 @@ When a fluency item matches no vocabulary word, forager checks whether it belong
 - \<domain\>/category_terms.txt.gz: known names of members of the category: the domain's word list (below) and the words under the category in WordNet (hyponyms of the synsets named in `lexicon.json`).
 - \<domain\>/pronunciations.json: the CMU Pronouncing Dictionary pronunciation used for each vocabulary word.
 
-In both files, words were lowercased and normalised as forager normalises fluency items, and entries with other characters were left out. The sources and their licences:
+In english_wordnet.txt.gz and category_terms.txt.gz, words were lowercased and normalised as forager normalises fluency items, and entries with other characters were left out. The sources and their licences:
 
 - **Open English WordNet 2026** (plain edition, without proper names), https://en-word.net/. Copyright (c) 2019-present, The Open English WordNet Team. Licensed under the Creative Commons Attribution 4.0 International License (CC BY 4.0), https://creativecommons.org/licenses/by/4.0/. Only the words of each synset are kept, as described above. Open English WordNet is derived from Princeton WordNet; its license notice:
 
@@ -109,8 +114,5 @@ In both files, words were lowercased and normalised as forager normalises fluenc
 
 The category check also uses a zero-shot classification model, MoritzLaurer/deberta-v3-large-zeroshot-v2.0 (MIT license), which is downloaded from Hugging Face on first use and is not included here.
 
-### Misc 
-The misc folder includes miscellaneous data needed for any testing, methods, etc. For the most part, this folder is not used. 
-
 ### Norms
-The norms folder includes any categorization-based norms data, such as the Troyer Norms (which we include by default). This is where you can place any categorization data that you would like to perform analysis with.
+The norms folder includes categorization-based norms data, used by the `norms_associative` and `norms_categorical` switch methods: the Troyer norms for animals (animals_snafu_scheme_vocab.csv), extended by Zemla & Austerweil (2018) via SNAFU, and food categories (foods_snafu_scheme_vocab.csv). This is where you can place any categorization data that you would like to perform analysis with.

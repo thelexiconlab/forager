@@ -389,6 +389,22 @@ def test_version_fixes_still_apply_after_words_are_added(toy, tmp_path, monkeypa
     assert lists[0][1] == ['cat', 'okapi', 'zebra']
 
 
+def test_colab_uses_the_known_word_rule_and_the_base_vocabulary(tmp_path, monkeypatch):
+    '''run_colab.py: no typo correction of real words (unless known_word_rule=False), version fixes, no additions.'''
+    monkeypatch.chdir(repo_root)
+    spec = importlib.util.spec_from_file_location('run_colab', os.path.join(repo_root, 'run_colab.py'))
+    run_colab = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run_colab)
+    data = tmp_path / 'fluency.csv'
+    pd.DataFrame({'SID': [1] * 4, 'entry': ['dog', 'dinghy', 'kuala', 'quokka']}).to_csv(data, index=False)
+    monkeypatch.setattr('builtins.input', lambda *a: 'e')
+    lists, report, _ = run_colab.retrieve_data(str(data), None)
+    assert lists[0][1] == ['dog', 'koala']
+    assert report['match'].fillna('').tolist() == ['exact', '', 'fixed', '']
+    lists, _, _ = run_colab.retrieve_data(str(data), None, known_word_rule=False)
+    assert lists[0][1] == ['dog', 'dingo', 'koala']
+
+
 # ---------------------------------------------------------------- manage_vocab.py
 
 def load_manage_vocab():

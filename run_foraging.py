@@ -5,7 +5,7 @@ from forager.foraging import forage, start_rng, DEFAULT_SEED
 from forager.switch import *
 from forager.cues import create_history_variables
 from forager.utils import prepareData, add_unk
-from forager.lexicon import load_lexicon, describe_lexicon
+from forager.lexicon import DEFAULT_EMBEDDINGS, load_lexicon, describe_lexicon
 from forager.additions import VocabSession
 from forager.category import known_words
 from forager._version import __version__
@@ -68,7 +68,7 @@ def retrieve_data(path, domain, time_type='cumulative', time_units='s', remove_r
                        vocab_version=session.store.vocab_version if session else None)
     return data
 
-def get_lexical_data(domain, embeddings='use', additions=None, vocab_version=None):
+def get_lexical_data(domain, embeddings=DEFAULT_EMBEDDINGS, additions=None, vocab_version=None):
     '''
     Norms, semantic and phonological similarity matrices, frequencies and labels of a domain.
     The semantic matrix is the cosine of the named embeddings (see forager.lexicon); additions
@@ -415,7 +415,7 @@ def _process_subject(item, labels, similarity_matrix, frequency_list, phon_matri
 
 
 def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False, n_workers=None, switch_params=None,
-                 seed=DEFAULT_SEED, embeddings='use', additions=None, vocab_version=None):
+                 seed=DEFAULT_SEED, embeddings=DEFAULT_EMBEDDINGS, additions=None, vocab_version=None):
     """Single-pass pipeline that computes lexical, switch, and model results.
 
     Loads lexical data once and processes subjects in parallel using
@@ -432,7 +432,7 @@ def run_pipeline(data, domain, switch_type=None, model_type=None, parallel=False
             (alpha, rise, fall, pei_alpha, pei_beta, pei_prior). Omitted keys use the default grids.
         seed: base seed for the start values of the model fits. Each subject's generator is
             seeded from it and the subject ID, so results don't depend on --parallel.
-        embeddings: name of the embeddings for the semantic similarities ('use' or 'gte').
+        embeddings: name of the embeddings for the semantic similarities ('gte', the default, or 'use').
         additions: vocabulary additions (forager.additions.Additions) to append, or None.
         vocab_version: version of the base vocabulary, or None for the domain's default.
 
@@ -630,7 +630,7 @@ parser.add_argument('--pei_beta', type=float, default=None, help='fix PEI beta (
 parser.add_argument('--pei_prior', type=float, default=None, help='fix PEI prior probability of clustering, in (0, 1) (default: grid 0.1-0.9)')
 parser.add_argument('--remove_repeats', action='store_true', help='remove consecutive repeats of an item within a list (e.g. "cat, cat"); they are reported either way')
 parser.add_argument('--corrections', type=str, default=None, help='path to a file with two columns, entry and replacement, applied before matching items to the vocabulary')
-parser.add_argument('--embeddings', type=str, default='use', choices=['use', 'gte'], help="embeddings for the semantic similarities: 'use' (Universal Sentence Encoder, default) or 'gte' (thenlper/gte-large)")
+parser.add_argument('--embeddings', type=str, default=DEFAULT_EMBEDDINGS, choices=['gte', 'use'], help="embeddings for the semantic similarities: 'gte' (thenlper/gte-large, default) or 'use' (Universal Sentence Encoder, the default before forager 3.0)")
 parser.add_argument('--vocab', type=str, default='expand', choices=['expand', 'base'], help="'expand' (default): unmatched items that are members of the category are added to your local vocabulary (needs forager[gte] for gte embeddings; otherwise runs as 'base'); 'base': use the shipped vocabulary only, to reproduce or share results")
 parser.add_argument('--vocab_version', type=str, default=None, help="version of the shipped vocabulary (default: the latest, 2026-12-20, which removes errors and duplicate spellings from 2026-10-23); use 2026-10-23 to reproduce results made with the earlier vocabulary")
 parser.add_argument('--no_known_words', action='store_true', help="typo-correct items even when they are real words (e.g. 'dinghy' becomes 'dingo'), as forager did before; use it only to reproduce results cleaned that way")
