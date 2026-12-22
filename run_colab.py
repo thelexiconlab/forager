@@ -376,11 +376,10 @@ def indiv_desc_stats(lexical_results, switch_results = None):
     if switch_results is not None:
         # count the number of unique values in the Switch_Method column of the switch_results DataFrame
         n_rows = len(switch_results['Switch_Method'].unique())
-        new_df = pd.DataFrame(np.nan, index=np.arange(len(grouped) * (n_rows)), columns=grouped.columns)
-
-        # Insert the original DataFrame into the new DataFrame but repeat the value in 'Subject' column n_rows-1 times
-
-        new_df.iloc[(slice(None, None, n_rows)), :] = grouped
+        # n_rows rows per subject: the first has the subject's statistics, the others only repeat 'Subject'
+        # (reindex keeps the type of each column, so subject IDs can be text; numbers are saved as decimals)
+        grouped = grouped.astype({column: float for column in grouped.select_dtypes('number')})
+        new_df = grouped.set_index(grouped.index * n_rows).reindex(np.arange(len(grouped) * n_rows))
         new_df['Subject'] = new_df['Subject'].ffill()
 
         switch_methods = []

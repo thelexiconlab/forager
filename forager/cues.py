@@ -122,6 +122,30 @@ def _arpabet():
         nltk.download('cmudict')
         return nltk.corpus.cmudict.dict()
 
+@lru_cache(maxsize=None)
+def _g2p():
+    '''The g2p_en model, which predicts the CMUdict-style pronunciation of a spelling, loaded once.'''
+    try:
+        from g2p_en import G2p
+    except ImportError as e:
+        raise ImportError("The pronunciation of words that are not in CMUdict needs g2p_en "
+                          "(pip install 'forager[gte]').") from e
+    return G2p()
+
+@lru_cache(maxsize=None)
+def _compound_parts(word, shortest=4):
+    '''The fewest CMUdict words of at least `shortest` letters that spell word (tuple), or None.'''
+    arpabet = _arpabet()
+    if len(word) >= shortest and word in arpabet:
+        return (word,)
+    best = None
+    for i in range(shortest, len(word) - shortest + 1):
+        if word[:i] in arpabet:
+            rest = _compound_parts(word[i:], shortest)
+            if rest is not None and (best is None or len(rest) + 1 < len(best)):
+                best = (word[:i],) + rest
+    return best
+
 class phonology_funcs:
     '''
         Description: 
@@ -171,10 +195,49 @@ class phonology_funcs:
         '''
             The first pronunciation of a word (list of ARPAbet phonemes), from its letters only
             ("polar bear" is looked up as "polarbear"), as create_phonological_matrix uses it.
+            wordbreak also uses single letters, so many words that are not in CMUdict are partly
+            spelled out ("tern" as T, R, N); word_pronunciation does not have this problem.
             None if wordbreak finds none.
         '''
         phonemes = phonology_funcs.wordbreak(re.sub('[^a-zA-Z]+', '', str(word)))
         return None if phonemes is None else list(phonemes[0])
+
+    def word_pronunciation(word):
+        '''
+            The pronunciation of an entry (list of ARPAbet phonemes), one space-separated word at a
+            time ("polar bear" is "polar" and "bear"). Each word gets its first CMUdict
+            pronunciation. If CMUdict does not have it:
+                - a word without vowels is spelled out ("kfc")
+                - a compound is split into the fewest CMUdict words of 4 or more letters ("treefrog")
+                - for any other word, g2p_en predicts the pronunciation
+            None if the entry has no letters a-z.
+        '''
+        arpabet = _arpabet()
+        phonemes = []
+        for part in str(word).lower().split():
+            part = re.sub('[^a-z]+', '', part)
+            if not part:
+                continue
+            if part in arpabet:
+                phonemes += arpabet[part][0]
+            elif not re.search('[aeiouy]', part):
+                phonemes += [p for letter in part for p in arpabet[letter][0]]
+            elif _compound_parts(part) is not None:
+                phonemes += [p for piece in _compound_parts(part) for p in arpabet[piece][0]]
+            else:
+                phonemes += _g2p().predict(part)
+        return phonemes or None
+
+    def pronounce(word, method):
+        '''
+            The pronunciation of an entry with a vocabulary version's "pronunciation_method" (see
+            forager.lexicon): 'words' (word_pronunciation) or 'letters' (first_pronunciation, used
+            by the vocabulary versions before 2026-12-21).
+        '''
+        methods = {'words': phonology_funcs.word_pronunciation, 'letters': phonology_funcs.first_pronunciation}
+        if method not in methods:
+            raise ValueError(f"Unknown pronunciation method '{method}'. Available: {', '.join(methods)}.")
+        return methods[method](word)
 
     def similarity_row(pronunciation, pronunciations):
         '''

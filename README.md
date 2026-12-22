@@ -9,7 +9,8 @@ The details below describe how to install and use the package from the command l
 ## What's new in version 3.0
 
 - Semantic similarity now comes from GTE (`thenlper/gte-large`) by default. The Universal Sentence Encoder (USE) used before is still available with `--embeddings use`. The two models give different similarities, so betas, NLL and switch designations from one can't be compared with the other; `run_info.json` in every results file records which model was used. On the psyrev animals data, the static model fits worse with GTE than with USE, by about 0.2 nats per item.
-- The default vocabulary is now version 2026-12-20. It removes 81 entries from the previous version (2026-10-23): words that are not members of the category, misspellings, cut-off names and duplicate spellings. Removed misspellings are mapped to the right word when the data are cleaned (e.g. "kuala" becomes "koala").
+- The default vocabulary is now version 2026-12-21. Like version 2026-12-20, it removes 81 entries from the previous version (2026-10-23): words that are not members of the category, misspellings, cut-off names and duplicate spellings. Removed misspellings are mapped to the right word when the data are cleaned (e.g. "kuala" becomes "koala"). For animals, it also adds 31 animal names that the earlier vocabulary of the forager website had (e.g. "quokka", "african elephant") and maps four more misspellings to vocabulary words (e.g. "daschund" becomes "dachshund").
+- Version 2026-12-21 also has new pronunciations. Earlier versions looked up a whole entry without its spaces and often filled in letter names, so "guinea pig" ended in the letters P, I, G. Now each word is looked up on its own (see [Phonological Matrix Generation](#cues-semantic-phonological-and-frequency-matrix-generation)). This changes 0 to 1.3% of the multimodal switch decisions in the Lundin et al. (2023) and psyrev data, depending on alpha. `--vocab_version 2026-12-20` keeps the earlier pronunciations.
 - Items that match no vocabulary word but are members of the category are added to your own local vocabulary (`--vocab expand`, the default). See [Vocabulary expansion](#vocabulary-expansion).
 - The known-word rule: typo matching used to turn real words into vocabulary words that look like them ("dinghy", a boat, became "dingo"), adding a word the participant never said. Items that are English words or known category members are no longer replaced by a different word; they stay unmatched and go to vocabulary expansion or the OOV choice. `--no_known_words` restores the earlier behaviour.
 - The multimodal, multimodaldelta and PEI methods z-score semantic and phonological similarity within each list before mixing them with alpha.
@@ -52,7 +53,7 @@ Requirements (see `requirements.txt`):
 - tqdm>=4.64
 - wordfreq>=3.1
 
-These are enough to run forager on the vocabulary we provide. Vocabulary expansion and making new lexical data also need sentence-transformers and PyTorch: `pip install 'forager[gte]'` (or `pip install sentence-transformers torch`). Without them, forager runs on the shipped vocabulary only (as with `--vocab base`).
+These are enough to run forager on the vocabulary we provide. Vocabulary expansion and making new lexical data also need sentence-transformers, PyTorch and g2p_en: `pip install 'forager[gte]'` (or `pip install sentence-transformers torch g2p_en`). Without them, forager runs on the shipped vocabulary only (as with `--vocab base`).
 
 ## Input File Format
 
@@ -109,8 +110,8 @@ In order to utilize the package, there are a few key parameters that must be sat
     4. switch: The --switch flag requires you to pass one of the following arguments to utilize corresponding switch method(s) in the model selected
         a. simdrop
         b. multimodal
-        c. norms_associative
-        d. norms_categorical
+        c. norms_associative (animals and foods only)
+        d. norms_categorical (animals and foods only)
         e. delta
         f. multimodaldelta
         g. slope_difference
@@ -150,7 +151,7 @@ In order to utilize the package, there are a few key parameters that must be sat
         a. expand (default): items that are members of the category are added to your local vocabulary (see Vocabulary expansion below). Needs sentence-transformers and PyTorch; without them forager runs as with 'base'
         b. base: use the vocabulary we provide only, e.g. to reproduce or share results
 
-    17. vocab_version (optional): The --vocab_version flag chooses the version of the vocabulary we provide: 2026-12-20 (the default) or 2026-10-23 (the vocabulary of forager 2.0). Use 2026-10-23 to reproduce results made with the earlier vocabulary
+    17. vocab_version (optional): The --vocab_version flag chooses the version of the vocabulary we provide: the latest (2026-12-21, the default), 2026-12-20 (the earlier pronunciations and, for animals, 31 fewer words), or 2026-10-23 (the vocabulary of forager 2.0). Use an earlier version to reproduce results made with it
 
     18. no_known_words (optional): The --no_known_words flag typo-corrects items even when they are real words (e.g. "dinghy" becomes "dingo"), as forager did before version 3.0. Use it only to reproduce results cleaned that way
 
@@ -202,7 +203,7 @@ Below are sample executions to execute the code, on example data we provide with
 
 ### Vocabulary expansion
 
-When an item matches no vocabulary word (and is not a likely typo of one), forager checks whether it is a member of the category, and with `--vocab expand` adds it to your local vocabulary: GTE gives its embedding, `wordfreq` its frequency and CMUdict (or its spelling) its pronunciation. A word is a member if it is in our lists of known category members (from iNaturalist, USDA FoodData Central, O*NET and Open English WordNet; see `data/README.md`) or if a zero-shot classification model (`MoritzLaurer/deberta-v3-large-zeroshot-v2.0`, about 850 MB, downloaded the first time it is needed) judges it to be one. Items that are not accepted are handled with the OOV choice (exclude, truncate or random) and listed in the evaluation results with a reason.
+When an item matches no vocabulary word (and is not a likely typo of one), forager checks whether it is a member of the category, and with `--vocab expand` adds it to your local vocabulary: GTE gives its embedding, `wordfreq` its frequency, and CMUdict or g2p_en its pronunciation, with the method of the vocabulary version. A word is a member if it is in our lists of known category members (from iNaturalist, USDA FoodData Central, O*NET and Open English WordNet; see `data/README.md`) or if a zero-shot classification model (`MoritzLaurer/deberta-v3-large-zeroshot-v2.0`, about 850 MB, downloaded the first time it is needed) judges it to be one. Items that are not accepted are handled with the OOV choice (exclude, truncate or random) and listed in the evaluation results with a reason.
 
 - The added words are kept on your computer, outside the repository: in the folder named by the `FORAGER_HOME` environment variable, or else in `~/.local/share/forager` (Linux), `~/Library/Application Support/forager` (macOS) or `%APPDATA%\forager` (Windows). Each domain, embedding model and vocabulary version has its own set, and they are used in every later run. No participant IDs are stored, only the word and the name of the file it came from.
 - Once added, a word is part of the vocabulary the models compare against, so the betas and NLL of the same file can change slightly as your vocabulary grows. `run_info.json` records the number of added words and a fingerprint of the vocabulary used; `forager_vocab.csv` marks each word as `base` or `addition`.
@@ -217,6 +218,25 @@ When an item matches no vocabulary word (and is not a likely typo of one), forag
   python manage_vocab.py export --domain animals additions_animals.csv
   ```
 - Words that a vocabulary version removed as errors (e.g. "all foods") are never added back.
+
+### Analysing a new category
+
+forager comes with animals, foods and occupations. For another category, first make its lexical data, once. This needs the optional dependencies (`pip install 'forager[gte]'`):
+
+        python create_lexical_data.py --domain instruments --words instruments.txt --wordnet musical_instrument.n.01 --label "a musical instrument"
+
+- `--words` is a file with one word per line, and `--wordnet` a WordNet synset whose words, and those of the synsets below it, are added. Give one or both.
+- `--label` is the category as a phrase. Vocabulary expansion uses it to check whether a new word is a member.
+
+This makes the folder `data/lexical_data/instruments/`. Then use the name of the domain as you would use "animals":
+
+        python run_foraging.py --domain instruments --data mydata.csv --pipeline switches --switch simdrop
+
+Some things to know:
+- The foraging models compare each item with the whole vocabulary, so the word list affects the results. Review it before you make the data: WordNet branches contain rare and odd entries ("labial pipe"). forager warns if the list has fewer than 100 words.
+- `norms_associative` and `norms_categorical` stop with an error, because there are no norms for the category. `--switch all` leaves them out.
+- The category check can reject real members. Add them with `python manage_vocab.py add --domain instruments --force otamatone`.
+- The words must be in English. The website only has animals.
 
 ## Functionality
 
@@ -268,9 +288,9 @@ The source code for these methods can be found inside `forager/switch.py`. We cu
 - Similarity Drop
   - the similarity drop switching method (``simdrop``) is based on a switch heuristic used in Hills TT, Jones MN, Todd PM (2012) to mimic optimal foraging behavior. A switch is predicted within a series of items A,B,C,D after B if S(A,B) > S(B,C) and S(B,C) < S(C,D).
 - Norms-based Associative
-  - the norms-based associative switching method (``norms_associative``) adapts the categorization norms proposed by Troyer, AK, Moscovitch, M, & Winocur, G (1997), subsequently extended by Zemla & Austerweil (2018) via SNAFU. Switches are predicted when the current item does not share categories with the preceding item.
+  - the norms-based associative switching method (``norms_associative``) adapts the categorization norms proposed by Troyer, AK, Moscovitch, M, & Winocur, G (1997), subsequently extended by Zemla & Austerweil (2018) via SNAFU. Switches are predicted when the current item does not share categories with the preceding item. The norms cover animals and foods only, so this method is not available for other categories.
 - Norms-based Categorical
-  - the norms-based categorical switching method (``norms_categorical``) is based on the same categorization norms, but switches are predicted when the current item does not share categories with all items in the preceding cluster. See Hills et al. (2015) for more details.
+  - the norms-based categorical switching method (``norms_categorical``) is based on the same categorization norms, but switches are predicted when the current item does not share categories with all items in the preceding cluster. See Hills et al. (2015) for more details. The norms cover animals and foods only, so this method is not available for other categories.
 - Multimodal Similarity Drop
   - the multimodal similarity drop switching method (``multimodal``) is a switch method developed to include phonological similarity into the switch heuristic proposed by Hills TT, Jones MN, Todd PM (2012). It includes an alpha parameter which dictates the weighting of semantic versus phonological similarity in switching from cluster to cluster.
 - Delta Similarity
@@ -292,7 +312,7 @@ Semantic Similarity Matrix Generation
 
 Phonological Matrix Generation
 
-- The phonological similarity matrix computes the pairwise normalized edit distance between the phonemic transcriptions of all items in the space indexed by a list (``labels``). Phonemic transcriptions are obtained via CMUdict, which uses Arpabet phonemic transcriptions. The similarities have 3 decimals and are stored in `phonological_matrix.npz` (see `data/README.md`).
+- The phonological similarity matrix computes the pairwise normalized edit distance between the phonemic transcriptions of all items in the space indexed by a list (``labels``). Phonemic transcriptions are in Arpabet, with stress. Each word of an item gets its first pronunciation in CMUdict. A word that CMUdict does not have is spelled out if it has no vowels ("kfc"), split into the fewest CMUdict words of 4 or more letters if it is a compound ("treefrog"), and otherwise pronounced by g2p_en, a model trained on CMUdict. Its predictions are guesses, so the pronunciations of rare words can be wrong. Vocabulary versions before 2026-12-21 looked up the item without its spaces and filled gaps with letter names; `phonology_funcs.pronounce` in `forager/cues.py` has both methods. The similarities have 3 decimals and are stored in `phonological_matrix_2026-12-21.npz`, and in `phonological_matrix.npz` for the earlier versions (see `data/README.md`).
 
 Frequency Data Generation
 

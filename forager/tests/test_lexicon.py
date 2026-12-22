@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from forager.lexicon import (cosine_matrix, describe_lexicon, load_lexicon, read_embeddings, read_manifest,
-                             read_phonological, read_vocab, vocab_fingerprint, write_manifest, write_phonological)
+from forager.lexicon import (addition_blocks, cosine_matrix, data_path, describe_lexicon, load_lexicon, pronunciation_method, read_embeddings,
+                             read_frequencies, read_manifest, read_phonological, read_vocab, vocab_fingerprint,
+                             vocab_fixes, write_manifest, write_phonological)
 from forager.foraging import start_rng
 from forager.embeddings import apply_template, embed_words
 
@@ -76,28 +77,74 @@ def test_lexical_data_reproduce_the_earlier_csv_files(domain, embeddings):
 
 
 @pytest.mark.parametrize('domain', ['animals', 'foods', 'occupations'])
-def test_default_version_is_a_subset_of_the_files(domain):
-    files_version = read_manifest(domain, lexical_dir)['vocab_version']
-    lexicon = load_lexicon(domain, 'use', data_dir=lexical_dir, vocab_version=files_version)
-    full = lexicon.semantic_matrix
-    # the default version drops the removed words; every other pair keeps its shipped value
-    default = load_lexicon(domain, 'use', data_dir=lexical_dir)
-    _, _, rows, _ = read_vocab(domain, data_dir=lexical_dir)
-    assert default.labels == [lexicon.labels[i] for i in rows]
-    assert np.array_equal(default.semantic_matrix, full[np.ix_(rows, rows)])
-    assert np.array_equal(default.phonological_matrix, lexicon.phonological_matrix[np.ix_(rows, rows)])
-    assert np.array_equal(default.frequencies, lexicon.frequencies[rows])
+@pytest.mark.parametrize('embeddings', ['use', 'gte'])
+def test_every_version_is_a_subset_of_the_files(domain, embeddings):
+    # every pair of a version keeps the value it has in the full files
+    manifest = read_manifest(domain, lexical_dir)
+    folder = os.path.join(lexical_dir, domain)
+    entry = manifest['embeddings'][embeddings]
+    labels, frequencies = read_frequencies(os.path.join(folder, manifest['frequencies']))
+    vectors = read_embeddings(os.path.join(folder, entry['file']), labels, entry.get('float32_as_decimal', False))
+    semantic = cosine_matrix(vectors, entry.get('round'), addition_blocks(domain, labels, lexical_dir))
+    for version in [None] + list(manifest.get('vocab_versions', {})):
+        lexicon = load_lexicon(domain, embeddings, data_dir=lexical_dir, vocab_version=version)
+        rows = [labels.index(w) for w in lexicon.labels]
+        phonological = read_phonological(data_path(domain, 'phonological_matrix', lexical_dir, version))
+        assert np.array_equal(lexicon.semantic_matrix, semantic[np.ix_(rows, rows)])
+        assert np.array_equal(lexicon.phonological_matrix, phonological[np.ix_(rows, rows)])
+        assert np.array_equal(lexicon.frequencies, frequencies[rows])
+
+
+ADDED_2026_12_21 = ['african elephant', 'asian elephant', 'american toad', 'corydoras', 'devon rex', 'eastern newt',
+                    'fairy tern', 'green tree frog', 'green tree python', 'lightning bug', 'long tailed salamander',
+                    'northern cricket frog', 'painted dog', 'pallass cat', 'pleco', 'quokka', 'red deer',
+                    'sand tiger shark', 'sifaka', 'snow goose', 'sphynx', 'sphynx cat', 'stormy petrel',
+                    'suckermouth catfish', 'three toed sloth', 'tigerfish', 'hanover hound', 'long tailed lizard',
+                    'moonglow boa', 'penis worm', 'man']
+
+
+def test_animals_version_2026_12_21_adds_words():
+    manifest = read_manifest('animals', lexical_dir)
+    labels = read_vocab('animals', data_dir=lexical_dir)[0]
+    assert labels[-31:] == ADDED_2026_12_21
+    assert labels[:-31] == read_vocab('animals', '2026-12-20', lexical_dir)[0]
+    for version in ('2026-10-23', '2026-12-20'):
+        assert not set(ADDED_2026_12_21) & set(read_vocab('animals', version, lexical_dir)[0])
+    assert manifest['vocab_versions']['2026-12-21']['vocab_size'] == len(labels) == 4140
+    # the earlier versions keep their vocabularies (fingerprints from forager 3.0's first data)
+    assert vocab_fingerprint(read_vocab('animals', '2026-10-23', lexical_dir)[0]) == 'sha256:769b250253229958'
+    assert vocab_fingerprint(read_vocab('animals', '2026-12-20', lexical_dir)[0]) == 'sha256:6c3d96fdd75aa429'
+    fixes = vocab_fixes('animals', data_dir=lexical_dir)
+    assert fixes['daschund'] == 'dachshund' and fixes['kuala'] == 'koala'
+    assert 'daschund' not in vocab_fixes('animals', '2026-12-20', lexical_dir)
+
+
+@pytest.mark.parametrize('domain', ['animals', 'foods', 'occupations'])
+def test_version_2026_12_21_has_its_own_phonology(domain):
+    manifest = read_manifest(domain, lexical_dir)
+    assert manifest['default_vocab_version'] == '2026-12-21'
+    assert pronunciation_method(domain, data_dir=lexical_dir) == 'words'
+    assert describe_lexicon(domain, data_dir=lexical_dir)['pronunciation_method'] == 'words'
+    for version in ('2026-10-23', '2026-12-20'):
+        assert pronunciation_method(domain, version, lexical_dir) == 'letters'
+        assert data_path(domain, 'phonological_matrix', lexical_dir, version).endswith('phonological_matrix.npz')
+        # the info of the earlier versions (run_info.json) stays as it was
+        assert 'pronunciation_method' not in describe_lexicon(domain, data_dir=lexical_dir, vocab_version=version)
+    # foods and occupations: the words of 2026-12-20, with new pronunciations
+    if domain != 'animals':
+        assert read_vocab(domain, data_dir=lexical_dir)[0] == read_vocab(domain, '2026-12-20', lexical_dir)[0]
 
 
 def test_info_describes_the_data():
     manifest = read_manifest('animals', lexical_dir)
     info = describe_lexicon('animals', 'use', data_dir=lexical_dir)
     assert info['embeddings'] == 'use' and 'universal-sentence-encoder' in info['embedding_model']
-    assert info['vocab_version'] == manifest['default_vocab_version'] == '2026-12-20'
-    assert info['vocab_size'] == 4109
-    assert info['vocab_fingerprint'] == manifest['vocab_versions']['2026-12-20']['vocab_fingerprint']
+    assert info['vocab_version'] == manifest['default_vocab_version'] == '2026-12-21'
+    assert info['vocab_size'] == 4140
+    assert info['vocab_fingerprint'] == manifest['vocab_versions']['2026-12-21']['vocab_fingerprint']
     old = describe_lexicon('animals', 'use', data_dir=lexical_dir, vocab_version='2026-10-23')
-    assert old['vocab_size'] == 4139 and old['vocab_fingerprint'] == manifest['vocab_fingerprint']
+    assert old['vocab_size'] == 4139
+    assert old['vocab_fingerprint'] == manifest['vocab_versions']['2026-10-23']['vocab_fingerprint']
     assert info['similarity'] == 'cosine, rounded to 3 decimals'
 
 
@@ -183,6 +230,69 @@ def test_vocab_version_errors(toy_domain):
     add_toy_version(toy_domain, fingerprint=vocab_fingerprint(['cat']))
     with pytest.raises(ValueError, match="does not match its fingerprint"):
         read_vocab('toy', data_dir=toy_domain)
+
+
+def add_toy_additions(data_dir, words=('lion',), default=True):
+    '''Appends words to the toy files as additions 'a1', included by a version 'v3'.'''
+    folder = os.path.join(data_dir, 'toy')
+    manifest = read_manifest('toy', data_dir)
+    labels, frequencies = read_frequencies(os.path.join(folder, 'frequencies.csv'))
+    labels = labels + list(words)
+    pd.DataFrame({'w': labels, 'f': list(frequencies) + [1.0] * len(words)}).to_csv(
+        os.path.join(folder, 'frequencies.csv'), header=False, index=False)
+    n = len(labels)
+    phon = np.full((n, n), 0.5)
+    phon[:3, :3] = pd.read_csv(os.path.join(folder, 'phonological_matrix.csv'), header=None).to_numpy()
+    np.fill_diagonal(phon, 1.0)
+    pd.DataFrame(phon).to_csv(os.path.join(folder, 'phonological_matrix.csv'), header=False, index=False)
+    emb = np.load(os.path.join(folder, 'toy_embeddings.npy'))
+    extra = np.random.default_rng(0).random((len(words), 3)).astype(np.float32)
+    np.save(os.path.join(folder, 'toy_embeddings.npy'), np.vstack([emb, extra]))
+    pd.DataFrame({'word': list(words), 'source': 'test'}).to_csv(os.path.join(folder, 'added.csv'), index=False)
+    manifest['vocab_fingerprint'] = manifest['embeddings']['gte']['vocab_fingerprint'] = vocab_fingerprint(labels)
+    manifest['vocab_additions'] = {'a1': 'added.csv'}
+    manifest['vocab_versions'] = {'v3': {'additions': ['a1'], 'spelling_fixes': {'lyon': 'lion'}}}
+    if default:
+        manifest['default_vocab_version'] = 'v3'
+    write_manifest(manifest, 'toy', data_dir)
+
+
+def test_vocab_version_adds_words_and_the_earlier_ones_leave_them_out(toy_domain):
+    before = load_lexicon('toy', 'gte', data_dir=toy_domain)
+    add_toy_additions(toy_domain)
+    lexicon = load_lexicon('toy', 'gte', data_dir=toy_domain)
+    assert lexicon.labels == ['cat', 'dog', 'polar bear', 'lion'] and lexicon.info['vocab_version'] == 'v3'
+    old = load_lexicon('toy', 'gte', data_dir=toy_domain, vocab_version='test')
+    assert old.labels == before.labels
+    for key in ('semantic_matrix', 'phonological_matrix', 'frequencies', 'embeddings'):
+        assert np.array_equal(getattr(old, key), getattr(before, key))
+        assert np.array_equal(getattr(lexicon, key)[:3, :3] if getattr(before, key).ndim == 2 else getattr(lexicon, key)[:3],
+                              getattr(before, key))
+    assert vocab_fixes('toy', data_dir=toy_domain) == {'lyon': 'lion'}
+    assert vocab_fixes('toy', 'test', toy_domain) == {}
+    assert addition_blocks('toy', lexicon.labels, toy_domain) == [3, 1]
+
+
+def test_additions_must_be_the_last_rows(toy_domain):
+    add_toy_additions(toy_domain)
+    pd.DataFrame({'word': ['dog'], 'source': 'test'}).to_csv(os.path.join(toy_domain, 'toy', 'added.csv'), index=False)
+    with pytest.raises(ValueError, match='not the last rows'):
+        load_lexicon('toy', 'gte', data_dir=toy_domain)
+    pd.DataFrame({'word': ['jaguar'], 'source': 'test'}).to_csv(os.path.join(toy_domain, 'toy', 'added.csv'), index=False)
+    with pytest.raises(ValueError, match=r"Additions 'a1' of 'toy' are not in frequencies.csv: \['jaguar'\]"):
+        read_vocab('toy', data_dir=toy_domain)
+
+
+def test_cosine_matrix_in_blocks():
+    vectors = np.random.default_rng(1).random((50, 8))
+    whole = cosine_matrix(vectors)
+    blocks = cosine_matrix(vectors, blocks=[40, 7, 3])
+    assert np.allclose(blocks, whole, atol=1e-15, rtol=0)
+    # the first block is the matrix of its rows alone, so adding rows does not change it
+    assert np.array_equal(blocks[:40, :40], cosine_matrix(vectors[:40]))
+    assert np.array_equal(cosine_matrix(vectors, blocks=[50]), whole)
+    with pytest.raises(ValueError, match='do not cover'):
+        cosine_matrix(vectors, blocks=[40])
 
 
 def test_csv_embeddings_must_follow_the_vocabulary(tmp_path):

@@ -40,6 +40,9 @@ fp = "/".join(sys.argv[0].split('/')[:-1])
 models = ['static','dynamic','pstatic','pdynamic','all']
 switch_methods = ['simdrop','multimodal','norms_associative','norms_categorical', 'delta', 'multimodaldelta', 'slope_difference', 'pei', 'all']
 
+# domains with category norms, for norms_associative and norms_categorical ('all' leaves them out for other domains)
+norms_domains = ['animals', 'foods']
+
 # Default parameter grids for parametric switch methods (rounded to remove floating point noise)
 alpha_grid = [round(a, 1) for a in np.arange(0, 1.1, 0.1)]
 rise_fall_grid = [round(r, 2) for r in np.arange(0, 1.25, 0.25)]
@@ -227,7 +230,7 @@ def calculate_switch(switch, fluency_list, semantic_similarity, phon_similarity,
             switch_names.append('multimodal_alpha={alpha}'.format(alpha=a))
             switch_vecs.append(switch_multimodal(fluency_list, semantic_similarity, phon_similarity, a))
 
-    if (switch == switch_methods[2] or switch == switch_methods[8]) and domain in ['animals','foods']:
+    if (switch == switch_methods[2] or switch == switch_methods[8]) and domain in norms_domains:
 
         if domain == 'animals':
             switch_names.append("norms_associative")
@@ -236,7 +239,7 @@ def calculate_switch(switch, fluency_list, semantic_similarity, phon_similarity,
             switch_names.append("norms_associative")
             switch_vecs.append(switch_norms_associative(fluency_list,norms[1]))
 
-    if switch == switch_methods[3] or switch == switch_methods[8] and domain in ['animals','foods']:
+    if (switch == switch_methods[3] or switch == switch_methods[8]) and domain in norms_domains:
 
         if domain == 'animals':
             switch_names.append("norms_categorical")
@@ -540,11 +543,10 @@ def indiv_desc_stats(lexical_results, switch_results = None):
     if switch_results is not None:
         # count the number of unique values in the Switch_Method column of the switch_results DataFrame
         n_rows = len(switch_results['Switch_Method'].unique())
-        new_df = pd.DataFrame(np.nan, index=np.arange(len(grouped) * (n_rows)), columns=grouped.columns)
-
-        # Insert the original DataFrame into the new DataFrame but repeat the value in 'Subject' column n_rows-1 times
-
-        new_df.iloc[(slice(None, None, n_rows)), :] = grouped
+        # n_rows rows per subject: the first has the subject's statistics, the others only repeat 'Subject'
+        # (reindex keeps the type of each column, so subject IDs can be text; numbers are saved as decimals)
+        grouped = grouped.astype({column: float for column in grouped.select_dtypes('number')})
+        new_df = grouped.set_index(grouped.index * n_rows).reindex(np.arange(len(grouped) * n_rows))
         new_df['Subject'] = new_df['Subject'].ffill()
 
         switch_methods = []
@@ -632,7 +634,7 @@ parser.add_argument('--remove_repeats', action='store_true', help='remove consec
 parser.add_argument('--corrections', type=str, default=None, help='path to a file with two columns, entry and replacement, applied before matching items to the vocabulary')
 parser.add_argument('--embeddings', type=str, default=DEFAULT_EMBEDDINGS, choices=['gte', 'use'], help="embeddings for the semantic similarities: 'gte' (thenlper/gte-large, default) or 'use' (Universal Sentence Encoder, the default before forager 3.0)")
 parser.add_argument('--vocab', type=str, default='expand', choices=['expand', 'base'], help="'expand' (default): unmatched items that are members of the category are added to your local vocabulary (needs forager[gte] for gte embeddings; otherwise runs as 'base'); 'base': use the shipped vocabulary only, to reproduce or share results")
-parser.add_argument('--vocab_version', type=str, default=None, help="version of the shipped vocabulary (default: the latest, 2026-12-20, which removes errors and duplicate spellings from 2026-10-23); use 2026-10-23 to reproduce results made with the earlier vocabulary")
+parser.add_argument('--vocab_version', type=str, default=None, help="version of the shipped vocabulary (default: the latest, 2026-12-21); use 2026-10-23 to reproduce results made with the vocabulary of forager 2.0")
 parser.add_argument('--no_known_words', action='store_true', help="typo-correct items even when they are real words (e.g. 'dinghy' becomes 'dingo'), as forager did before; use it only to reproduce results cleaned that way")
 parser.add_argument('--seed', type=int, default=DEFAULT_SEED, help=f'seed for the start values of the model fits (default: {DEFAULT_SEED}); the same file and seed give the same betas')
 
@@ -669,6 +671,10 @@ args.data = os.path.join(os.getcwd(),args.data)
 
 if args.domain is None:
     parser.error("Please specify a domain (e.g. 'animals', 'foods', 'occupations')")
+
+if args.pipeline in ('switches', 'models') and args.switch in ('norms_associative', 'norms_categorical') and args.domain not in norms_domains:
+    parser.error(f"--switch {args.switch} needs category norms, which forager has only for {' and '.join(norms_domains)}, "
+                 f"not for '{args.domain}'. Please choose another switch method")
 
 output_dir = 'output'
 file_name = args.domain + '_forager_results.zip'

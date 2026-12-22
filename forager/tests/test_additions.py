@@ -14,7 +14,7 @@ from forager import additions as additions_module
 from forager.additions import AdditionsStore, VocabSession, additions_dir, data_home
 from forager.category import CategoryChecker, category_terms, known_words, likely_nonword
 from forager.cues import phonology_funcs
-from forager.lexicon import (data_path, load_lexicon, read_phonological, read_pronunciations, vocab_fingerprint,
+from forager.lexicon import (data_path, load_lexicon, pronunciation_method, read_phonological, read_pronunciations, vocab_fingerprint,
                              write_manifest)
 
 repo_root = os.path.join(os.path.dirname(__file__), '../..')
@@ -73,6 +73,7 @@ def test_data_home_follows_forager_home(tmp_path, monkeypatch):
     assert data_home() == str(tmp_path)
     path = additions_dir('animals', 'gte', 'sha256:abc')
     assert path == os.path.join(str(tmp_path), 'additions', 'animals', 'gte', 'sha256-abc')
+    assert additions_dir('animals', 'gte', 'sha256:abc', method='words') == path + '-words'
 
 
 def test_save_and_load_round_trip(toy):
@@ -116,6 +117,42 @@ def add_toy_version(data_dir, removed=('dog',)):
     manifest['vocab_versions'] = {'v2': {'removed': 'removed.csv'}}
     manifest['default_vocab_version'] = 'v2'
     write_manifest(manifest, 'toy', data_dir)
+
+
+def test_additions_use_the_pronunciations_of_their_version(toy):
+    '''A version with the same words but another pronunciation method has its own additions, pronounced its way.'''
+    old = AdditionsStore('toy', 'gte', toy)
+    folder = os.path.join(toy, 'toy')
+    prons = {w: phonology_funcs.word_pronunciation(w) for w in old.base_labels}
+    with open(os.path.join(folder, 'prons_v2.json'), 'w') as f:
+        json.dump(prons, f)
+    phon = np.array([phonology_funcs.similarity_row(p, list(prons.values())) for p in prons.values()])
+    pd.DataFrame(phon).to_csv(os.path.join(folder, 'phon_v2.csv'), header=False, index=False)
+    manifest = json.load(open(os.path.join(folder, 'lexicon.json')))
+    manifest['vocab_versions'] = {'v2': {'pronunciations': 'prons_v2.json', 'phonological_matrix': 'phon_v2.csv',
+                                         'pronunciation_method': 'words'}}
+    write_manifest(manifest, 'toy', toy)
+    new = AdditionsStore('toy', 'gte', toy, vocab_version='v2')
+    assert new.base_fingerprint == old.base_fingerprint and new.path != old.path
+    assert new.meta()['pronunciation_method'] == 'words' and old.meta()['pronunciation_method'] == 'letters'
+    for store, method in ((old, 'letters'), (new, 'words')):
+        built = store.build(['guinea pig'], store.load(), embed=fake_embed)
+        pron = phonology_funcs.pronounce('guinea pig', method)
+        assert built.table['pronunciation'][0] == ' '.join(pron)
+        base = read_pronunciations('toy', toy, store.vocab_version)
+        assert np.array_equal(built.phonological[0, :4], phonology_funcs.similarity_row(pron, list(base.values())))
+    assert np.array_equal(load_lexicon('toy', 'gte', toy, vocab_version='v2').phonological_matrix, phon)
+    assert np.array_equal(load_lexicon('toy', 'gte', toy).phonological_matrix,
+                          read_phonological(os.path.join(folder, 'phonological_matrix.csv')))
+
+
+def test_adding_words_needs_g2p_en_only_for_the_words_method(toy, monkeypatch):
+    monkeypatch.setattr(additions_module.importlib.util, 'find_spec', lambda name: None)
+    store = AdditionsStore('toy', 'gte', toy)
+    assert store.can_add() == (True, None)
+    store.pronunciation_method = 'words'
+    ok, reason = store.can_add()
+    assert not ok and 'g2p_en' in reason
 
 
 def test_each_vocabulary_version_has_its_own_additions(toy):
@@ -247,12 +284,14 @@ def test_extend_rounds_new_rows_like_the_base(toy):
 
 
 @pytest.mark.parametrize('domain', ['animals', 'foods', 'occupations'])
-def test_pronunciations_reproduce_the_shipped_phonological_rows(domain):
-    '''Rows recomputed from pronunciations.json equal the shipped matrix (to its 3 decimals).'''
-    path = data_path(domain, 'phonological_matrix', lexical_dir)
+@pytest.mark.parametrize('version', ['2026-12-20', '2026-12-21'])
+def test_pronunciations_reproduce_the_shipped_phonological_rows(domain, version):
+    '''Rows recomputed from the version's pronunciations equal its shipped matrix (to its 3 decimals).'''
+    path = data_path(domain, 'phonological_matrix', lexical_dir, version)
     if not os.path.exists(path) or os.path.getsize(path) < 1000:
         pytest.skip("shipped matrix not available (git lfs pull)")
-    prons = read_pronunciations(domain, lexical_dir)
+    prons = read_pronunciations(domain, lexical_dir, version)
+    method = pronunciation_method(domain, version, lexical_dir)
     labels = list(prons)
     ordered = [prons[w] for w in labels]
     rows = np.random.default_rng(0).choice(len(labels), size=3, replace=False)
@@ -260,7 +299,8 @@ def test_pronunciations_reproduce_the_shipped_phonological_rows(domain):
     for r in rows:
         assert np.array_equal(phonology_funcs.similarity_row(ordered[r], ordered)[np.arange(len(labels)) != r],
                               shipped[r][np.arange(len(labels)) != r])
-        assert phonology_funcs.first_pronunciation(labels[r]) == prons[labels[r]]
+        if method == 'letters' or importlib.util.find_spec('g2p_en'):
+            assert phonology_funcs.pronounce(labels[r], method) == prons[labels[r]]
 
 
 # ---------------------------------------------------------------- category check
@@ -399,10 +439,10 @@ def test_colab_uses_the_known_word_rule_and_the_base_vocabulary(tmp_path, monkey
     pd.DataFrame({'SID': [1] * 4, 'entry': ['dog', 'dinghy', 'kuala', 'quokka']}).to_csv(data, index=False)
     monkeypatch.setattr('builtins.input', lambda *a: 'e')
     lists, report, _ = run_colab.retrieve_data(str(data), None)
-    assert lists[0][1] == ['dog', 'koala']
-    assert report['match'].fillna('').tolist() == ['exact', '', 'fixed', '']
+    assert lists[0][1] == ['dog', 'koala', 'quokka']     # quokka: added to the base vocabulary in 2026-12-21
+    assert report['match'].fillna('').tolist() == ['exact', '', 'fixed', 'exact']
     lists, _, _ = run_colab.retrieve_data(str(data), None, known_word_rule=False)
-    assert lists[0][1] == ['dog', 'dingo', 'koala']
+    assert lists[0][1] == ['dog', 'dingo', 'koala', 'quokka']
 
 
 # ---------------------------------------------------------------- manage_vocab.py

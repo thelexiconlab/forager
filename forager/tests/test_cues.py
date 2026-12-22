@@ -47,6 +47,29 @@ def test_wordbreak():
     w = "hello"
     assert phonology_funcs.wordbreak(w)[0] == ['HH', 'AH0', 'L', 'OW1']
 
+def test_word_pronunciation_looks_up_each_word():
+    pronounce = phonology_funcs.word_pronunciation
+    assert ' '.join(pronounce('guinea pig')) == 'G IH1 N IY0 P IH1 G'
+    assert ' '.join(pronounce('red deer')) == 'R EH1 D D IH1 R'
+    assert pronounce('polar bear') == pronounce('polar') + pronounce('bear')
+    # not in CMUdict: a compound of its words, or spelled out without vowels
+    assert pronounce('treefrog') == pronounce('tree') + pronounce('frog')
+    assert ' '.join(pronounce('kfc')) == 'K EY1 EH1 F S IY1'
+    assert pronounce('123') is None
+
+def test_word_pronunciation_predicts_unknown_words():
+    pytest.importorskip('g2p_en')
+    assert ' '.join(phonology_funcs.word_pronunciation('tern')) == 'T ER1 N'
+    assert ' '.join(phonology_funcs.word_pronunciation('quokka')) == 'K W OW1 K AH0'
+
+def test_pronounce_uses_the_named_method():
+    # 'letters' is the method of the earlier vocabulary versions and must not change
+    assert ' '.join(phonology_funcs.pronounce('guinea pig', 'letters')) == 'G IH1 N IY1 EY1 P IY1 AY1 JH IY1'
+    assert ' '.join(phonology_funcs.pronounce('tern', 'letters')) == 'T IY1 AA1 R EH1 N'
+    assert phonology_funcs.pronounce('guinea pig', 'words') == phonology_funcs.word_pronunciation('guinea pig')
+    with pytest.raises(ValueError, match='letters'):
+        phonology_funcs.pronounce('cat', 'syllables')
+
 def test_create_phonological_matrix(tmp_path):
     phon_matrix = phonology_funcs.create_phonological_matrix(labels[:5], str(tmp_path))
     diagonal = np.diag(phon_matrix)

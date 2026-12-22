@@ -31,9 +31,9 @@ The phonological similarities have 3 decimals and are symmetric, so phonological
 the upper triangle, diagonal included, as whole numbers (value x 1000, uint16), compressed; see
 read_phonological. A CSV matrix is also read.
 
-Vocabulary versions. "vocab_version" names the vocabulary of the files. Later versions remove
-words from it (errors and duplicate spellings), without new files for the embeddings, frequencies
-or phonology: each is listed in "vocab_versions" with a file of the removed words (columns word,
+Vocabulary versions. "vocab_version" names the first vocabulary of the files. Later versions remove
+words from it (errors and duplicate spellings), without new files for the embeddings or
+frequencies: each is listed in "vocab_versions" with a file of the removed words (columns word,
 reason and replacement: the vocabulary word that cleaning uses for a removed misspelling, see
 vocab_fixes), and "default_vocab_version" names the one used when none is asked for:
 
@@ -42,8 +42,32 @@ vocab_fixes), and "default_vocab_version" names the one used when none is asked 
         "2026-12-20": {"removed": "vocab_removed_2026-12-20.csv", "vocab_fingerprint": "sha256:..."}
       }
 
-The rows and columns of the removed words are dropped after loading, so every remaining pair keeps
-the values it has in the full files.
+Versions can also add words. Their rows are appended to the files, and "vocab_additions" names a
+file of the words of each set of additions (columns word and source). A version includes the sets
+it lists in "additions"; every other version, the first one included, leaves their words out. A
+version can also list "spelling_fixes", {misspelling: vocabulary word}, for misspellings that were
+never vocabulary words (see vocab_fixes):
+
+      "vocab_additions": {"2026-12-21": "vocab_added_2026-12-21.csv"},
+      "vocab_versions": {
+        "2026-10-23": {"vocab_fingerprint": "sha256:..."},
+        "2026-12-21": {"removed": "vocab_removed_2026-12-20.csv", "additions": ["2026-12-21"],
+                       "spelling_fixes": {"daschund": "dachshund"}, "vocab_fingerprint": "sha256:..."}
+      }
+
+A version can have its own phonology: "pronunciations" and "phonological_matrix" files, used instead
+of those at the top of the manifest, and the "pronunciation_method" that made them (see
+forager.cues.phonology_funcs.pronounce). Without a method, it is 'letters':
+
+        "2026-12-21": {..., "pronunciations": "pronunciations_2026-12-21.json",
+                       "phonological_matrix": "phonological_matrix_2026-12-21.npz",
+                       "pronunciation_method": "words"}
+
+These files also have a row for every word of the frequencies file.
+
+The rows and columns of the words a version leaves out are dropped after loading, so every
+remaining pair keeps the values it has in the full files, and a version's data don't change when
+later versions add words.
 
 This module only needs numpy and pandas. Computing new embeddings is in forager.embeddings.
 '''
@@ -85,9 +109,24 @@ def write_manifest(manifest, domain, data_dir=DEFAULT_DATA_DIR):
         f.write('\n')
 
 
-def data_path(domain, role, data_dir=DEFAULT_DATA_DIR):
-    '''Path of the file for `role` ('frequencies', 'phonological_matrix' or 'pronunciations') of a domain.'''
-    return os.path.join(domain_dir(domain, data_dir), read_manifest(domain, data_dir)[role])
+def data_path(domain, role, data_dir=DEFAULT_DATA_DIR, vocab_version=None):
+    '''
+        Path of the file for `role` ('frequencies', 'phonological_matrix' or 'pronunciations') of a
+        domain, for a vocabulary version (default: the domain's default version).
+    '''
+    manifest = read_manifest(domain, data_dir)
+    _, entry = resolve_vocab_version(manifest, vocab_version)
+    file = entry.get(role, manifest.get(role))
+    if file is None:
+        raise ValueError(f"The lexical data of '{domain}' list no {role} file in {MANIFEST}.")
+    return os.path.join(domain_dir(domain, data_dir), file)
+
+
+def pronunciation_method(domain, vocab_version=None, data_dir=DEFAULT_DATA_DIR):
+    '''How the pronunciations of a vocabulary version were made (see the module docstring).'''
+    manifest = read_manifest(domain, data_dir)
+    _, entry = resolve_vocab_version(manifest, vocab_version)
+    return entry.get('pronunciation_method', manifest.get('pronunciation_method', 'letters'))
 
 
 def read_frequencies(path):
@@ -99,22 +138,23 @@ def read_frequencies(path):
 def vocab_versions(manifest):
     '''Names of the vocabulary versions of a manifest: the files' version, then the later ones.'''
     names = [manifest.get('vocab_version')] + list(manifest.get('vocab_versions', {}))
-    return [name for name in names if name is not None]
+    return [name for name in dict.fromkeys(names) if name is not None]
 
 
 def resolve_vocab_version(manifest, vocab_version=None):
     '''
         (name, entry) of the vocabulary version to use: vocab_version, or the manifest's default
-        ("default_vocab_version", else the files' version). entry is {} for the files' version.
+        ("default_vocab_version", else the first version). entry is {} for the first version when
+        "vocab_versions" has no entry for it.
     '''
     name = vocab_version or manifest.get('default_vocab_version') or manifest.get('vocab_version')
+    versions = manifest.get('vocab_versions', {})
+    if name in versions:
+        return name, versions[name]
     if name == manifest.get('vocab_version'):      # also None == None: a manifest without versions
         return name, {}
-    versions = manifest.get('vocab_versions', {})
-    if name not in versions:
-        raise ValueError(f"No vocabulary version '{name}' for domain '{manifest.get('domain')}'. "
-                         f"Available: {', '.join(vocab_versions(manifest))}.")
-    return name, versions[name]
+    raise ValueError(f"No vocabulary version '{name}' for domain '{manifest.get('domain')}'. "
+                     f"Available: {', '.join(vocab_versions(manifest))}.")
 
 
 def read_vocab(domain, vocab_version=None, data_dir=DEFAULT_DATA_DIR):
@@ -134,13 +174,24 @@ def read_vocab(domain, vocab_version=None, data_dir=DEFAULT_DATA_DIR):
     if expected is not None and expected != fingerprint:
         raise ValueError(f"The vocabulary of '{domain}' ({manifest['frequencies']}) does not match the "
                          f"fingerprint in {MANIFEST}: {fingerprint} instead of {expected}.")
-    if not entry.get('removed'):
-        return labels, frequencies, None, name
     removed = removed_words(domain, name, data_dir)['word'].tolist()
     unknown = sorted(set(removed) - set(labels))
     if unknown:
         raise ValueError(f"{entry['removed']} removes words that are not in the vocabulary of '{domain}': {unknown}")
-    removed = set(removed)
+    # words of the sets of additions that this version does not include
+    left_out = set()
+    for key, words in added_words(domain, data_dir).items():
+        unknown = sorted(set(words) - set(labels))
+        if unknown:
+            raise ValueError(f"Additions '{key}' of '{domain}' are not in {manifest['frequencies']}: {unknown}")
+        if key not in entry.get('additions', []):
+            left_out.update(words)
+    unknown = sorted(set(entry.get('additions', [])) - set(manifest.get('vocab_additions', {})))
+    if unknown:
+        raise ValueError(f"Vocabulary version '{name}' of '{domain}' includes unknown additions: {unknown}")
+    removed = set(removed) | left_out
+    if not removed:
+        return labels, frequencies, None, name
     rows = np.array([i for i, word in enumerate(labels) if word not in removed], dtype=int)
     labels = [labels[i] for i in rows]
     expected = entry.get('vocab_fingerprint')
@@ -148,6 +199,13 @@ def read_vocab(domain, vocab_version=None, data_dir=DEFAULT_DATA_DIR):
         raise ValueError(f"Vocabulary version '{name}' of '{domain}' does not match its fingerprint in "
                          f"{MANIFEST}: {vocab_fingerprint(labels)} instead of {expected}.")
     return labels, frequencies[rows], rows, name
+
+
+def added_words(domain, data_dir=DEFAULT_DATA_DIR):
+    '''{name: list of words} of each set of additions in the manifest's "vocab_additions".'''
+    manifest = read_manifest(domain, data_dir)
+    return {key: pd.read_csv(os.path.join(domain_dir(domain, data_dir), file), keep_default_na=False)['word'].tolist()
+            for key, file in manifest.get('vocab_additions', {}).items()}
 
 
 def removed_words(domain, vocab_version=None, data_dir=DEFAULT_DATA_DIR):
@@ -168,12 +226,16 @@ def removed_words(domain, vocab_version=None, data_dir=DEFAULT_DATA_DIR):
 
 def vocab_fixes(domain, vocab_version=None, data_dir=DEFAULT_DATA_DIR):
     '''
-        {removed word: replacement} of a vocabulary version: misspellings and incomplete names that
+        {misspelling: replacement} of a vocabulary version: misspellings and incomplete names that
         were removed, with the vocabulary word that cleaning puts in their place (the "replacement"
-        column of the removed-words file). Empty for the files' version.
+        column of the removed-words file), and the version's "spelling_fixes" for misspellings that
+        were never vocabulary words. Empty for a version without either.
     '''
     removed = removed_words(domain, vocab_version, data_dir)
-    return {w: r for w, r in zip(removed['word'], removed['replacement']) if r}
+    fixes = {w: r for w, r in zip(removed['word'], removed['replacement']) if r}
+    _, entry = resolve_vocab_version(read_manifest(domain, data_dir), vocab_version)
+    fixes.update(entry.get('spelling_fixes', {}))
+    return fixes
 
 
 def read_embeddings(path, labels=None, float32_as_decimal=False):
@@ -232,14 +294,55 @@ def read_phonological(path):
     return matrix
 
 
-def cosine_matrix(embeddings, decimals=None):
-    '''N x N cosine similarities of the rows of `embeddings`, in float64, optionally rounded.'''
+def cosine_matrix(embeddings, decimals=None, blocks=None):
+    '''
+        N x N cosine similarities of the rows of `embeddings`, in float64, optionally rounded.
+
+        blocks: sizes of consecutive groups of rows (the first vocabulary, then each set of added
+        words; default: one group). The similarities of a group with itself and the rows before it
+        come from one matrix product, as in Lexicon.extend. The last digits of a product can depend
+        on its size, so this keeps the values of the earlier rows when words are added.
+    '''
     unit = np.asarray(embeddings, dtype=np.float64)
     unit = unit / np.linalg.norm(unit, axis=1, keepdims=True)
-    sim = unit @ unit.T
+    n = len(unit)
+    blocks = [n] if blocks is None else list(blocks)
+    if sum(blocks) != n:
+        raise ValueError(f"The blocks ({sum(blocks)} rows) do not cover the {n} embeddings.")
+    sim = np.empty((n, n))
+    start = 0
+    for size in blocks:
+        end = start + size
+        rows = unit[start:end] @ unit[:end].T
+        sim[start:end, :end] = rows
+        sim[:start, start:end] = rows[:, :start].T
+        start = end
     if decimals is not None:
         sim = np.round(sim, decimals)
     return sim
+
+
+def addition_blocks(domain, labels, data_dir=DEFAULT_DATA_DIR):
+    '''
+        Sizes of the groups of rows of the files' vocabulary (labels): the first vocabulary, then each
+        set of additions, in the order of the files. Each set must be one run of rows after the first
+        vocabulary.
+    '''
+    sets = list(added_words(domain, data_dir).items())
+    if not sets:
+        return [len(labels)]
+    index = {word: i for i, word in enumerate(labels)}
+    starts = []
+    for key, words in sets:
+        rows = sorted(index[w] for w in words)
+        if rows != list(range(rows[0], rows[0] + len(rows))):
+            raise ValueError(f"The words of additions '{key}' of '{domain}' are not consecutive rows of the files.")
+        starts.append((rows[0], len(rows)))
+    starts.sort()
+    first = starts[0][0]
+    if first + sum(size for _, size in starts) != len(labels):
+        raise ValueError(f"The additions of '{domain}' are not the last rows of the files.")
+    return [first] + [size for _, size in starts]
 
 
 class Lexicon:
@@ -324,7 +427,7 @@ def _embedding_entry(manifest, domain, embeddings):
 
 
 def _info(manifest, domain, embeddings, entry, labels, vocab_version):
-    return {
+    info = {
         'domain': domain,
         'embeddings': embeddings,
         'embedding_model': entry.get('model'),
@@ -334,6 +437,12 @@ def _info(manifest, domain, embeddings, entry, labels, vocab_version):
         'vocab_size': len(labels),
         'vocab_fingerprint': vocab_fingerprint(labels),
     }
+    # only for the versions that name a method, so the info of the earlier versions does not change
+    _, version = resolve_vocab_version(manifest, vocab_version)
+    method = version.get('pronunciation_method', manifest.get('pronunciation_method'))
+    if method is not None:
+        info['pronunciation_method'] = method
+    return info
 
 
 def describe_lexicon(domain, embeddings=DEFAULT_EMBEDDINGS, data_dir=DEFAULT_DATA_DIR, vocab_version=None):
@@ -344,12 +453,12 @@ def describe_lexicon(domain, embeddings=DEFAULT_EMBEDDINGS, data_dir=DEFAULT_DAT
     return _info(manifest, domain, embeddings, entry, labels, name)
 
 
-def read_pronunciations(domain, data_dir=DEFAULT_DATA_DIR):
-    '''{word: first pronunciation (list of ARPAbet phonemes)} for the vocabulary of a domain.'''
-    manifest = read_manifest(domain, data_dir)
-    if 'pronunciations' not in manifest:
-        raise ValueError(f"The lexical data of '{domain}' list no pronunciations file in {MANIFEST}.")
-    with open(os.path.join(domain_dir(domain, data_dir), manifest['pronunciations']), encoding='utf-8') as f:
+def read_pronunciations(domain, data_dir=DEFAULT_DATA_DIR, vocab_version=None):
+    '''
+        {word: pronunciation (list of ARPAbet phonemes)} for every word of the frequencies file, from
+        the pronunciations of a vocabulary version (default: the domain's default version).
+    '''
+    with open(data_path(domain, 'pronunciations', data_dir, vocab_version), encoding='utf-8') as f:
         return json.load(f)
 
 
@@ -373,9 +482,10 @@ def load_lexicon(domain, embeddings=DEFAULT_EMBEDDINGS, data_dir=DEFAULT_DATA_DI
                          f"({entry['vocab_fingerprint']}, the vocabulary is {fingerprint}).")
 
     vectors = read_embeddings(os.path.join(folder, entry['file']), file_labels, entry.get('float32_as_decimal', False))
-    # the cosine is computed over all the files' words, then subset, so that every pair keeps its value
-    semantic_matrix = cosine_matrix(vectors, entry.get('round'))
-    phonological_matrix = read_phonological(os.path.join(folder, manifest['phonological_matrix']))
+    # the cosine is computed over all the files' words (the first vocabulary, then each set of additions,
+    # see cosine_matrix), then subset, so that every pair keeps its value in every version
+    semantic_matrix = cosine_matrix(vectors, entry.get('round'), addition_blocks(domain, file_labels, data_dir))
+    phonological_matrix = read_phonological(data_path(domain, 'phonological_matrix', data_dir, name))
     if phonological_matrix.shape != (len(file_labels), len(file_labels)):
         raise ValueError(f"The phonological matrix of '{domain}' is {phonological_matrix.shape} "
                          f"for {len(file_labels)} words.")

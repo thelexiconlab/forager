@@ -5,12 +5,20 @@
   "phonological_matrix": "phonological_matrix.npz",
   "pronunciations": "pronunciations.json",
   "vocab_fingerprint": "sha256:c60d68cdf3c77b5f",
-  "default_vocab_version": "2026-12-20",
+  "default_vocab_version": "2026-12-21",
   "vocab_versions": {
     "2026-12-20": {
       "removed": "vocab_removed_2026-12-20.csv",
       "vocab_fingerprint": "sha256:6d14e13406598475",
       "vocab_size": 1249
+    },
+    "2026-12-21": {
+      "removed": "vocab_removed_2026-12-20.csv",
+      "vocab_fingerprint": "sha256:6d14e13406598475",
+      "vocab_size": 1249,
+      "pronunciations": "pronunciations_2026-12-21.json",
+      "phonological_matrix": "phonological_matrix_2026-12-21.npz",
+      "pronunciation_method": "words"
     }
   },
   "embeddings": {

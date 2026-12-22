@@ -16,7 +16,7 @@ import argparse
 import os
 import sys
 
-from forager.additions import AdditionsStore, can_embed, data_home
+from forager.additions import AdditionsStore, data_home
 from forager.category import CategoryChecker
 from forager.lexicon import DEFAULT_DATA_DIR, vocab_fixes
 from forager.utils import VocabMatcher, normalize_entry
@@ -76,7 +76,7 @@ def main(argv=None):
             print(f"Not in the added words: {', '.join(missing)}")
 
     elif args.command == 'add':
-        ok, reason = can_embed(store.entry)
+        ok, reason = store.can_add()
         if not ok:
             sys.exit(f"Cannot add words: {reason}.")
         labels = store.base_labels + current.words

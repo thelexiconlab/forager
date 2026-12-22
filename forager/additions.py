@@ -10,7 +10,7 @@ shipped data are never changed. Additions are stored per user, outside the repos
         Linux:   $XDG_DATA_HOME/forager (~/.local/share/forager)
         macOS:   ~/Library/Application Support/forager
         Windows: %APPDATA%\\forager
-    additions/<domain>/<embeddings>/<base vocab fingerprint>/
+    additions/<domain>/<embeddings>/<base vocab fingerprint>[-<pronunciation method>]/
         words.csv          word, log_frequency, added (date), source_file, accepted_by, pronunciation,
                            pronunciation_found
         embeddings.npy     M x D float32, in words.csv order
@@ -19,12 +19,14 @@ shipped data are never changed. Additions are stored per user, outside the repos
 
         <fingerprint>.lock (next to the folder) lets one forager process at a time read or change it
 
-A new base vocabulary (another fingerprint) starts an empty set; older sets are kept. No participant
+A new base vocabulary (another fingerprint) or pronunciation method starts an empty set; older sets
+are kept. The method is left out of the folder name when it is 'letters' (see forager.lexicon). No participant
 IDs are stored. build() and Lexicon.extend() keep everything in memory, so the same code can expand
 a vocabulary for one run without saving (forager-web, B5); save() writes the files.
 '''
 import contextlib
 import datetime
+import importlib.util
 import json
 import os
 import shutil
@@ -34,8 +36,8 @@ import time
 import numpy as np
 import pandas as pd
 
-from forager.lexicon import (DEFAULT_DATA_DIR, MANIFEST, read_manifest, read_pronunciations, read_vocab,
-                             removed_words, vocab_fingerprint)
+from forager.lexicon import (DEFAULT_DATA_DIR, MANIFEST, pronunciation_method, read_manifest,
+                             read_pronunciations, read_vocab, removed_words, vocab_fingerprint)
 
 HOME_ENV = 'FORAGER_HOME'
 COLUMNS = ['word', 'log_frequency', 'added', 'source_file', 'accepted_by', 'pronunciation', 'pronunciation_found']
@@ -55,9 +57,10 @@ def data_home():
     return os.path.join(base, 'forager')
 
 
-def additions_dir(domain, embeddings, base_fingerprint, home=None):
-    '''Folder of the additions for a domain, embeddings name and base vocabulary.'''
-    return os.path.join(home or data_home(), 'additions', domain, embeddings, base_fingerprint.replace(':', '-'))
+def additions_dir(domain, embeddings, base_fingerprint, home=None, method='letters'):
+    '''Folder of the additions for a domain, embeddings name, base vocabulary and pronunciation method.'''
+    name = base_fingerprint.replace(':', '-') + ('' if method == 'letters' else f'-{method}')
+    return os.path.join(home or data_home(), 'additions', domain, embeddings, name)
 
 
 def _try_lock(f):
@@ -153,7 +156,9 @@ class AdditionsStore:
         self.base_fingerprint = vocab_fingerprint(self.base_labels)
         # words this version removed as errors: never added back
         self.removed = set(removed_words(domain, self.vocab_version, data_dir)['word'])
-        self.path = additions_dir(domain, embeddings, self.base_fingerprint, home)
+        # added words are pronounced like the version's own words, so their similarities are comparable
+        self.pronunciation_method = pronunciation_method(domain, self.vocab_version, data_dir)
+        self.path = additions_dir(domain, embeddings, self.base_fingerprint, home, self.pronunciation_method)
 
     @contextlib.contextmanager
     def locked(self, timeout=600):
@@ -187,7 +192,8 @@ class AdditionsStore:
     def meta(self):
         return {'domain': self.domain, 'embeddings': self.embeddings, 'model': self.entry.get('model'),
                 'template': self.entry.get('template'), 'base_vocab_version': self.vocab_version,
-                'base_vocab_fingerprint': self.base_fingerprint, 'base_vocab_size': len(self.base_labels)}
+                'base_vocab_fingerprint': self.base_fingerprint, 'base_vocab_size': len(self.base_labels),
+                'pronunciation_method': self.pronunciation_method}
 
     def load(self):
         '''The saved additions, or an empty set if there are none.'''
@@ -241,8 +247,15 @@ class AdditionsStore:
 
     # ------------------------------------------------------------ building
 
+    def can_add(self):
+        '''(True, None) if new words can be embedded and pronounced like the base words, else (False, the reason).'''
+        ok, reason = can_embed(self.entry)
+        if ok and self.pronunciation_method == 'words' and importlib.util.find_spec('g2p_en') is None:
+            return False, "adding words needs g2p_en for their pronunciations (pip install 'forager[gte]')"
+        return ok, reason
+
     def base_pronunciations(self):
-        prons = read_pronunciations(self.domain, self.data_dir)
+        prons = read_pronunciations(self.domain, self.data_dir, self.vocab_version)
         return [prons[w] for w in self.base_labels]
 
     def build(self, words, current, source_file=None, accepted_by=None, embed=None):
@@ -274,7 +287,7 @@ class AdditionsStore:
         old_prons = self.base_pronunciations() + [p.split(' ') for p in current.table['pronunciation']]
         new_prons, found = [], []
         for w in words:
-            pron = phonology_funcs.first_pronunciation(w)
+            pron = phonology_funcs.pronounce(w, self.pronunciation_method)
             found.append(pron is not None)
             # no pronunciation: compare letters instead of phonemes
             new_prons.append(pron if pron is not None else list(w.replace(' ', '')))
@@ -344,7 +357,7 @@ class VocabSession:
         self.notes = []
         self.mode = mode
         if mode == 'expand':
-            ok, reason = can_embed(self.store.entry)
+            ok, reason = self.store.can_add()
             if not ok:
                 self.mode = 'base'
                 self.notes.append(f"Running on the base vocabulary: {reason}.")

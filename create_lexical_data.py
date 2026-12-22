@@ -37,6 +37,9 @@ from forager.embeddings import MODELS, embed_words
 from forager.lexicon import (DEFAULT_DATA_DIR, MANIFEST, domain_dir, read_frequencies, read_manifest,
                              vocab_fingerprint, write_manifest, write_phonological)
 
+# how the words of a new domain are pronounced (see forager.cues.phonology_funcs.pronounce)
+PRONUNCIATION_METHOD = 'words'
+
 
 def embeddings_file_name(model, template=None):
     '''e.g. gte-large_embeddings.npy, or gte-large_an-animal_embeddings.npy with a template.'''
@@ -109,13 +112,14 @@ def wordnet_branch(synset_name):
 
 def write_phonology(labels, folder):
     '''
-        Write pronunciations.json (first CMUdict pronunciation of each word) and
+        Write pronunciations.json (the pronunciation of each word, from CMUdict and, for words it
+        does not have, g2p_en; see forager.cues.phonology_funcs.word_pronunciation) and
         phonological_matrix.npz (normalised edit distance of the pronunciations, rounded to 3
         decimals like the shipped matrices; see forager.lexicon.write_phonological).
     '''
     from tqdm import tqdm
     from forager.cues import phonology_funcs
-    prons = {w: phonology_funcs.first_pronunciation(w) for w in labels}
+    prons = {w: phonology_funcs.pronounce(w, PRONUNCIATION_METHOD) for w in labels}
     prons = {w: p if p is not None else list(re.sub('[^a-z]', '', w)) for w, p in prons.items()}
     with open(os.path.join(folder, 'pronunciations.json'), 'w', encoding='utf-8') as f:
         json.dump(prons, f, separators=(',', ':'))
@@ -150,7 +154,8 @@ def create_domain(domain, words, embeddings='gte', model=None, template=None, da
         f.write(('\n'.join(terms) + '\n').encode('utf-8'))
     manifest = {'domain': domain, 'vocab_version': datetime.date.today().isoformat(),
                 'frequencies': 'frequencies.csv', 'phonological_matrix': 'phonological_matrix.npz',
-                'pronunciations': 'pronunciations.json', 'vocab_fingerprint': vocab_fingerprint(labels),
+                'pronunciations': 'pronunciations.json', 'pronunciation_method': PRONUNCIATION_METHOD,
+                'vocab_fingerprint': vocab_fingerprint(labels),
                 'embeddings': {}}
     if label:
         sources = ['word list'] if words else []

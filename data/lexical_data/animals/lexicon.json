@@ -4,13 +4,34 @@
   "frequencies": "frequencies.csv",
   "phonological_matrix": "phonological_matrix.npz",
   "pronunciations": "pronunciations.json",
-  "vocab_fingerprint": "sha256:769b250253229958",
-  "default_vocab_version": "2026-12-20",
+  "vocab_fingerprint": "sha256:033b03e40a566d4f",
+  "default_vocab_version": "2026-12-21",
   "vocab_versions": {
+    "2026-10-23": {
+      "vocab_fingerprint": "sha256:769b250253229958",
+      "vocab_size": 4139
+    },
     "2026-12-20": {
       "removed": "vocab_removed_2026-12-20.csv",
       "vocab_fingerprint": "sha256:6c3d96fdd75aa429",
       "vocab_size": 4109
+    },
+    "2026-12-21": {
+      "removed": "vocab_removed_2026-12-20.csv",
+      "additions": [
+        "2026-12-21"
+      ],
+      "spelling_fixes": {
+        "beta fish": "betta fish",
+        "daschund": "dachshund",
+        "polar": "polar bear",
+        "vinegarroon": "vinegaroon"
+      },
+      "vocab_fingerprint": "sha256:ac7bbf01f0f37cc5",
+      "vocab_size": 4140,
+      "pronunciations": "pronunciations_2026-12-21.json",
+      "phonological_matrix": "phonological_matrix_2026-12-21.npz",
+      "pronunciation_method": "words"
     }
   },
   "embeddings": {
@@ -20,9 +41,14 @@
       "template": null,
       "dim": 512,
       "round": 3,
-      "vocab_fingerprint": "sha256:769b250253229958",
+      "vocab_fingerprint": "sha256:033b03e40a566d4f",
       "precision": "float32",
-      "float32_as_decimal": true
+      "float32_as_decimal": true,
+      "added_rows": {
+        "2026-12-21": {
+          "source": "forager-web's earlier data/lexical_data/USE_embeddings.csv (same USE model; for the words both files have, its vectors differ from these by up to 4e-7)"
+        }
+      }
     },
     "gte": {
       "file": "gte-large_embeddings.npy",
@@ -32,10 +58,17 @@
       "round": null,
       "normalized": true,
       "precision": "float32",
-      "vocab_fingerprint": "sha256:769b250253229958",
+      "vocab_fingerprint": "sha256:033b03e40a566d4f",
       "created": "2026-12-19",
       "sentence_transformers": "6.3.0",
-      "torch": "2.15.0+cu132"
+      "torch": "2.15.0+cu132",
+      "added_rows": {
+        "2026-12-21": {
+          "created": "2026-12-21",
+          "sentence_transformers": "6.3.0",
+          "torch": "2.16.0+cpu"
+        }
+      }
     }
   },
   "category": {
@@ -48,5 +81,8 @@
     "nli_model": "MoritzLaurer/deberta-v3-large-zeroshot-v2.0",
     "nli_template": "This is {}.",
     "nli_threshold": 0.2
+  },
+  "vocab_additions": {
+    "2026-12-21": "vocab_added_2026-12-21.csv"
   }
 }
